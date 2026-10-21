@@ -53,6 +53,14 @@ all = [
   "sdc-download[test,doc,dev]",
 ]
 
+[dependency-groups]
+dev = [
+  "pytest",
+  "pytest-cov",
+  "setuptools_scm",
+  "towncrier",
+]
+
 [tool.setuptools_scm]
 write_to = "src/sdc_download/_version.py"
 
@@ -140,6 +148,7 @@ omit = [
 minversion = "7"
 testpaths = ["src"]
 log_cli_level = "INFO"
+log_level = "INFO"
 xfail_strict = true
 # print summary of failed tests, force errors if settings are misspelled
 addopts = ["-ra", "--strict-config", "--strict-markers"]
