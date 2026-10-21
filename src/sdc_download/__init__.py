@@ -1,4 +1,5 @@
 """Example module of the python package sdc_download."""
+
 from .version import __version__
 
 __all__ = [

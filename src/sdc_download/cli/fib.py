@@ -1,4 +1,5 @@
 """Example CLI tool using the example package."""
+
 from argparse import ArgumentParser
 
 from .. import fibonacci
