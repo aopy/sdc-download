@@ -54,20 +54,20 @@ intersphinx_mapping = {
 # -- Options for HTML output -------------------------------------------------
 
 html_theme = "ctao"
-html_theme_options = dict(
-    navigation_with_keys=False,
+html_theme_options = {
+    "navigation_with_keys": False,
     # setup for displaying multiple versions, also see setup in .gitlab-ci.yml
-    switcher=dict(
-        json_url=os.getenv("CI_PAGES_URL", "") + "/versions.json",
-        version_match="latest" if ".dev" in version else f"v{version}",
-    ),
-    navbar_center=["version-switcher", "navbar-nav"],
+    "switcher": {
+        "json_url": os.getenv("CI_PAGES_URL", "") + "/versions.json",
+        "version_match": "latest" if ".dev" in version else f"v{version}",
+    },
+    "navbar_center": ["version-switcher", "navbar-nav"],
     # versions.json does not exist yet before the first release is published,
     # and pydata-sphinx-theme treats an unparsable response as a fatal build
     # error rather than a warning (unlike the local-file-not-found case) -
     # skip the eager validation so early docs builds don't fail because of it
-    check_switcher=False,
-)
+    "check_switcher": False,
+}
 
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,

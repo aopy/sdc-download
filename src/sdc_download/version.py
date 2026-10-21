@@ -5,9 +5,9 @@
 try:
     try:
         from ._dev_version import version
-    except Exception:
+    except Exception:  # noqa: BLE001 - Fall back if development version discovery fails.
         from ._version import version
-except Exception:
+except Exception:  # noqa: BLE001 - Keep the package importable if both sources fail.
     import warnings
 
     warnings.warn(
