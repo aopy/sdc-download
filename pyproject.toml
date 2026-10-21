@@ -1,17 +1,18 @@
 [build-system]
-requires = ["setuptools>=65", "setuptools_scm[toml]>=8"]
+requires = ["setuptools>=80", "setuptools-scm[simple]>=9.2"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "sdc-download"
-description = "Command-line tool for downloading CTAO SDC data"
+description = "Command-line tool for securely downloading CTAO SDC data"
 readme = "README.md"
 license = "BSD-3-Clause"
 authors = [
+    {name = "Onur Ates", email = "onur.ates@cta-consortium.org"},
     {name = "Daniel Morcuende", email = "daniel.morcuende@cta-observatory.org"},
 ]
 
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
     "numpy",
 ]
@@ -21,7 +22,7 @@ dynamic = ["version"]
 
 [project.urls]
 repository = "https://gitlab.cta-observatory.org/cta-computing/suss/sdc-portal/sdc-download"
-documentation = "http://cta-computing.gitlab-pages.cta-observatory.org/suss/sdc-portal/sdc-download"
+documentation = "https://cta-computing.gitlab-pages.cta-observatory.org/suss/sdc-portal/sdc-download"
 
 # Command-line scripts mapping the name of the tool to the import and function to execute
 [project.scripts]
@@ -88,7 +89,7 @@ issue_format = "`!{issue} <https://gitlab.cta-observatory.org/cta-computing/suss
 
 [tool.ruff]
 line-length = 88
-target-version = "py310"
+target-version = "py312"
 
 
 [tool.ruff.lint]
