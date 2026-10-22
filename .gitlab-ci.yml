@@ -95,6 +95,7 @@ tests-with-cov:
     - uv sync --locked --no-default-groups --extra test
 
   script:
+    - uv build --wheel
     - uv run --no-sync pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*' --cov --cov-report=xml
 
   artifacts:
