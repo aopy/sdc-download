@@ -53,27 +53,49 @@ tests:
         - "3.14"
         - "3.15"
 
-  image: "harbor.cta-observatory.org/proxy_cache/python:$PYTHON_VERSION"
+  image: "harbor.cta-observatory.org/proxy_cache/astral/uv:0.13.5-python${PYTHON_VERSION}-trixie"
+
+  variables:
+    UV_CACHE_DIR: "${CI_PROJECT_DIR}/.cache/uv"
+
+  cache:
+    key:
+      prefix: "tests-uv-0.13.5-python-${PYTHON_VERSION}"
+      files:
+        - pyproject.toml
+    paths:
+      - .cache/uv/
 
   before_script:
     - python --version
-    - pip install -e .[test]
+    - uv sync --locked --no-default-groups --extra test
 
   script:
-    - pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*'
+    - uv run --no-sync pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*'
 
 # Run the coverage on the oldest supported python version
 # no special reason, just to have no "gap" in the versions in the matrix above
 tests-with-cov:
   stage: test
-  image: "harbor.cta-observatory.org/proxy_cache/python:3.12"
+  image: "harbor.cta-observatory.org/proxy_cache/astral/uv:0.13.5-python3.12-trixie"
+
+  variables:
+    UV_CACHE_DIR: "${CI_PROJECT_DIR}/.cache/uv"
+
+  cache:
+    key:
+      prefix: "tests-with-cov-uv-0.13.5-python-3.12"
+      files:
+        - pyproject.toml
+    paths:
+      - .cache/uv/
 
   before_script:
     - python --version
-    - pip install -e .[test]
+    - uv sync --locked --no-default-groups --extra test
 
   script:
-    - pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*' --cov --cov-report=xml
+    - uv run --no-sync pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*' --cov --cov-report=xml
 
   artifacts:
     paths:
@@ -120,10 +142,10 @@ build-docs:
   before_script:
     - python --version
     - python -m pip install "uv==0.13.5"
-    - uv pip install --system ".[doc]"
+    - uv sync --locked --no-default-groups --extra doc
 
   script:
-    - make -C docs html
+    - uv run --no-sync make -C docs html
     # for some reason, we need to insert an additional /-/ between base url and the project path for this to work
     - echo "ENVIRONMENT_URL=${CI_PAGES_URL}" | sed -e "s|$CI_PAGES_DOMAIN|${CI_PAGES_DOMAIN}/-|"  >> deploy.env
     - echo "BUILD_JOB_ID=${CI_JOB_ID}" >> deploy.env
