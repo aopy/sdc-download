@@ -12,7 +12,7 @@ import os
 # import your own package here
 import sdc_download
 
-project = "SDC Download"
+project = "sdc-download"
 copyright = "CTAO"
 author = "CTAO Computing Department"
 version = sdc_download.__version__
@@ -67,6 +67,10 @@ html_theme_options = {
     # error rather than a warning (unlike the local-file-not-found case) -
     # skip the eager validation so early docs builds don't fail because of it
     "check_switcher": False,
+    "logo": {
+        "alt_text": "ctao-logo",
+        "text": " | sdc-download",
+    },
 }
 
 # Add any paths that contain custom static files (such as style sheets) here,
