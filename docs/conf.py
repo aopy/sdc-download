@@ -12,7 +12,7 @@ import os
 # import your own package here
 import sdc_download
 
-project = "sdc-download"
+project = "ctao-sdc-download"
 copyright = "CTAO"
 author = "CTAO Computing Department"
 version = sdc_download.__version__
@@ -69,7 +69,7 @@ html_theme_options = {
     "check_switcher": False,
     "logo": {
         "alt_text": "ctao-logo",
-        "text": " | sdc-download",
+        "text": " | SDC Download",
     },
 }
 

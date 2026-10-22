@@ -307,6 +307,72 @@ wheels = [
 ]
 
 [[package]]
+name = "ctao-sdc-download"
+source = { editable = "." }
+dependencies = [
+    { name = "numpy" },
+]
+
+[package.optional-dependencies]
+all = [
+    { name = "ctao-sphinx-theme" },
+    { name = "numpydoc" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "setuptools-scm" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "sphinx-changelog" },
+    { name = "towncrier" },
+]
+dev = [
+    { name = "setuptools-scm" },
+    { name = "towncrier" },
+]
+doc = [
+    { name = "ctao-sphinx-theme" },
+    { name = "numpydoc" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "sphinx-changelog" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "setuptools-scm" },
+    { name = "towncrier" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ctao-sdc-download", extras = ["dev", "doc", "test"], marker = "extra == 'all'" },
+    { name = "ctao-sphinx-theme", marker = "extra == 'doc'", specifier = "~=0.1.2" },
+    { name = "numpy" },
+    { name = "numpydoc", marker = "extra == 'doc'" },
+    { name = "pytest", marker = "extra == 'test'" },
+    { name = "pytest-cov", marker = "extra == 'test'" },
+    { name = "setuptools-scm", marker = "extra == 'dev'" },
+    { name = "sphinx", marker = "extra == 'doc'" },
+    { name = "sphinx-changelog", marker = "extra == 'doc'" },
+    { name = "towncrier", marker = "extra == 'dev'" },
+]
+provides-extras = ["test", "doc", "dev", "all"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "setuptools-scm" },
+    { name = "towncrier" },
+]
+
+[[package]]
 name = "ctao-sphinx-theme"
 version = "0.1.7"
 source = { registry = "https://pypi.org/simple" }
@@ -681,72 +747,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/ae/f9/41dc953bbeb056c17d5f7a519f50fdf010bd0553be2d630bc69d1e022703/roman_numerals-4.1.0.tar.gz", hash = "sha256:1af8b147eb1405d5839e78aeb93131690495fe9da5c91856cb33ad55a7f1e5b2", size = 9077, upload-time = "2025-12-17T18:25:34.381Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/04/54/6f679c435d28e0a568d8e8a7c0a93a09010818634c3c3907fc98d8983770/roman_numerals-4.1.0-py3-none-any.whl", hash = "sha256:647ba99caddc2cc1e55a51e4360689115551bf4476d90e8162cf8c345fe233c7", size = 7676, upload-time = "2025-12-17T18:25:33.098Z" },
-]
-
-[[package]]
-name = "sdc-download"
-source = { editable = "." }
-dependencies = [
-    { name = "numpy" },
-]
-
-[package.optional-dependencies]
-all = [
-    { name = "ctao-sphinx-theme" },
-    { name = "numpydoc" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "setuptools-scm" },
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
-    { name = "sphinx-changelog" },
-    { name = "towncrier" },
-]
-dev = [
-    { name = "setuptools-scm" },
-    { name = "towncrier" },
-]
-doc = [
-    { name = "ctao-sphinx-theme" },
-    { name = "numpydoc" },
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
-    { name = "sphinx-changelog" },
-]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "setuptools-scm" },
-    { name = "towncrier" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "ctao-sphinx-theme", marker = "extra == 'doc'", specifier = "~=0.1.2" },
-    { name = "numpy" },
-    { name = "numpydoc", marker = "extra == 'doc'" },
-    { name = "pytest", marker = "extra == 'test'" },
-    { name = "pytest-cov", marker = "extra == 'test'" },
-    { name = "sdc-download", extras = ["dev", "doc", "test"], marker = "extra == 'all'" },
-    { name = "setuptools-scm", marker = "extra == 'dev'" },
-    { name = "sphinx", marker = "extra == 'doc'" },
-    { name = "sphinx-changelog", marker = "extra == 'doc'" },
-    { name = "towncrier", marker = "extra == 'dev'" },
-]
-provides-extras = ["test", "doc", "dev", "all"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "setuptools-scm" },
-    { name = "towncrier" },
 ]
 
 [[package]]
