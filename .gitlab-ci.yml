@@ -95,12 +95,22 @@ tests-with-cov:
     - uv sync --locked --no-default-groups --extra test
 
   script:
-    - uv build --wheel
     - uv run --no-sync pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*' --cov --cov-report=xml
 
   artifacts:
     paths:
       - coverage.xml
+
+build-python-dist:
+  stage: test
+  image: "harbor.cta-observatory.org/proxy_cache/astral/uv:0.13.5-python3.12-trixie"
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - uv build
+  artifacts:
+    paths:
+      - dist/
 
 sonarqube:
   stage: sonarqube
@@ -193,17 +203,17 @@ pages:
       - public
   environment: production
 
-# Set the TWINE_PASSWORD env variable in the gitlab ci variables
 pypi:
-  image: "harbor.cta-observatory.org/proxy_cache/python:3.12"
+  image: "harbor.cta-observatory.org/proxy_cache/astral/uv:0.13.5-python3.12-trixie"
   stage: deploy
   rules:
     - if: $CI_COMMIT_TAG
+  dependencies:
+    - build-python-dist
+  id_tokens:
+    PYPI_ID_TOKEN:
+      aud: pypi
+  environment:
+    name: pypi
   script:
-    - pip install -U twine build
-    - python -m build
-    - twine upload dist/*
-  variables:
-    TWINE_NON_INTERACTIVE: "true"
-    TWINE_USERNAME: "__token__"
-    TWINE_REPOSITORY: "testpypi" # remove to upload to actual pypi
+    - uv publish --trusted-publishing always

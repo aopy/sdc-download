@@ -1,4 +1,4 @@
-# `sdc-download`
+# `ctao-sdc-download`
 
 Command-line tool for downloading CTAO SDC data
 
@@ -6,7 +6,7 @@ Docs: https://cta-computing.gitlab-pages.cta-observatory.org/suss/sdc-portal/sdc
 
 ## Install
 
-You can use the usual python package managers (uv, pixi, pip). For example with: `uv add sdc-download` or `pip install sdc-download`
+You can use the usual python package managers (uv, pixi, pip). For example with: `uv add ctao-sdc-download` or `pip install ctao-sdc-download`
 
 ## Usage
 TBD

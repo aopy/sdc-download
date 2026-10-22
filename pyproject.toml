@@ -3,7 +3,7 @@ requires = ["setuptools>=80", "setuptools-scm[simple]>=9.2"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sdc-download"
+name = "ctao-sdc-download"
 description = "Command-line tool for securely downloading CTAO SDC data"
 readme = "README.md"
 license = "BSD-3-Clause"
@@ -50,7 +50,7 @@ dev = [
 
 # we can use self-references to simplify all, needs to match project.name defined above
 all = [
-  "sdc-download[test,doc,dev]",
+  "ctao-sdc-download[test,doc,dev]",
 ]
 
 [dependency-groups]
