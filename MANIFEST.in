@@ -1,2 +1,1 @@
 prune src/sdc_download/_dev_version
-prune .github
