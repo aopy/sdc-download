@@ -10,7 +10,7 @@ workflow:
     - if: $CI_COMMIT_TAG
 
 # jobs in the same stage run in parallel
-# later stages run after all jobs of previous stage were successfull
+# later stages run after all jobs of previous stage were successful
 stages:
   - static-checks
   - test
@@ -21,13 +21,27 @@ static:
   stage: static-checks
   image: "harbor.cta-observatory.org/proxy_cache/python:3.12"
 
+  variables:
+    UV_CACHE_DIR: "${CI_PROJECT_DIR}/.cache/uv"
+    PREK_HOME: "${CI_PROJECT_DIR}/.cache/prek"
+
+  cache:
+    key:
+      prefix: "static-uv-0.13.5-prek-0.5.2"
+      files:
+        - .pre-commit-config.yaml
+        - pyproject.toml
+    paths:
+      - .cache/uv/
+      - .cache/prek/
+
   before_script:
-    - apt update && apt install -y --no-install-recommends git
     - python --version
-    - pip install pre-commit
+    - python -m pip install "uv==0.13.5"
+    - uv pip install --system "prek==0.5.2"
 
   script:
-    - pre-commit run --all-files
+    - prek run --all-files
 
 tests:
   stage: test
@@ -39,27 +53,49 @@ tests:
         - "3.14"
         - "3.15"
 
-  image: "harbor.cta-observatory.org/proxy_cache/python:$PYTHON_VERSION"
+  image: "harbor.cta-observatory.org/proxy_cache/astral/uv:0.13.5-python${PYTHON_VERSION}-trixie"
+
+  variables:
+    UV_CACHE_DIR: "${CI_PROJECT_DIR}/.cache/uv"
+
+  cache:
+    key:
+      prefix: "tests-uv-0.13.5-python-${PYTHON_VERSION}"
+      files:
+        - pyproject.toml
+    paths:
+      - .cache/uv/
 
   before_script:
     - python --version
-    - pip install -e .[test]
+    - uv sync --locked --no-default-groups --extra test
 
   script:
-    - pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*'
+    - uv run --no-sync pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*'
 
 # Run the coverage on the oldest supported python version
 # no special reason, just to have no "gap" in the versions in the matrix above
 tests-with-cov:
   stage: test
-  image: "harbor.cta-observatory.org/proxy_cache/python:3.12"
+  image: "harbor.cta-observatory.org/proxy_cache/astral/uv:0.13.5-python3.12-trixie"
+
+  variables:
+    UV_CACHE_DIR: "${CI_PROJECT_DIR}/.cache/uv"
+
+  cache:
+    key:
+      prefix: "tests-with-cov-uv-0.13.5-python-3.12"
+      files:
+        - pyproject.toml
+    paths:
+      - .cache/uv/
 
   before_script:
     - python --version
-    - pip install -e .[test]
+    - uv sync --locked --no-default-groups --extra test
 
   script:
-    - pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*' --cov --cov-report=xml
+    - uv run --no-sync pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*' --cov --cov-report=xml
 
   artifacts:
     paths:
@@ -90,13 +126,26 @@ sonarqube:
 build-docs:
   stage: test
   image: "harbor.cta-observatory.org/proxy_cache/python:3.12"
+  needs: []
+
+  variables:
+    UV_CACHE_DIR: "${CI_PROJECT_DIR}/.cache/uv"
+
+  cache:
+    key:
+      prefix: "docs-uv-0.13.5"
+      files:
+        - pyproject.toml
+    paths:
+      - .cache/uv/
 
   before_script:
     - python --version
-    - pip install .[doc]
+    - python -m pip install "uv==0.13.5"
+    - uv sync --locked --no-default-groups --extra doc
 
   script:
-    - make -C docs html
+    - uv run --no-sync make -C docs html
     # for some reason, we need to insert an additional /-/ between base url and the project path for this to work
     - echo "ENVIRONMENT_URL=${CI_PAGES_URL}" | sed -e "s|$CI_PAGES_DOMAIN|${CI_PAGES_DOMAIN}/-|"  >> deploy.env
     - echo "BUILD_JOB_ID=${CI_JOB_ID}" >> deploy.env

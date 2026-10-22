@@ -10,3 +10,13 @@ You can use the usual python package managers (uv, pixi, pip). For example with:
 
 ## Usage
 TBD
+
+## Development
+
+Install prek and set up the Git hooks:
+
+```sh
+uv tool install prek
+prek install -f
+prek run --all-files
+```
