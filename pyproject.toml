@@ -14,7 +14,7 @@ authors = [
 
 requires-python = ">=3.12"
 dependencies = [
-    "numpy",
+    "requests",
 ]
 
 # needed for setuptools_scm, we don't define a static version
@@ -26,7 +26,7 @@ documentation = "https://cta-computing.gitlab-pages.cta-observatory.org/suss/sdc
 
 # Command-line scripts mapping the name of the tool to the import and function to execute
 [project.scripts]
-fibonacci = "sdc_download.cli.fib:main"
+sdc-download = "sdc_download.cli.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -154,11 +154,6 @@ xfail_strict = true
 addopts = ["-ra", "--strict-config", "--strict-markers"]
 filterwarnings = [
     "error",
-    # this warning should not be turned into an error, will happen e.g. when
-    # using wheels compiled against an older version of numpy then is used at runtime
-    # left as warning as the other direction (compiled vs. newer, using older numpy) is
-    # problematic
-    "default:numpy.ndarray size changed:RuntimeWarning"
 ]
 
 

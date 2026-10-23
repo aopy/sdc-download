@@ -9,7 +9,13 @@ Docs: https://cta-computing.gitlab-pages.cta-observatory.org/suss/sdc-portal/sdc
 You can use the usual python package managers (uv, pixi, pip). For example with: `uv add ctao-sdc-download` or `pip install ctao-sdc-download`
 
 ## Usage
-TBD
+
+```sh
+sdc-download --help
+sdc-download --version
+```
+
+Running `sdc-download` without arguments also displays help.
 
 ## Development
 
