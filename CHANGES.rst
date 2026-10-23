@@ -1,4 +1,1 @@
-Changelog
-=========
-
 No changes yet.
