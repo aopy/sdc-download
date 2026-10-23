@@ -310,6 +310,7 @@ wheels = [
 name = "ctao-sdc-download"
 source = { editable = "." }
 dependencies = [
+    { name = "certifi" },
     { name = "requests" },
 ]
 
@@ -351,6 +352,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "certifi", specifier = ">=2026.10.19" },
     { name = "ctao-sdc-download", extras = ["dev", "doc", "test"], marker = "extra == 'all'" },
     { name = "ctao-sphinx-theme", marker = "extra == 'doc'", specifier = "~=0.1.2" },
     { name = "numpydoc", marker = "extra == 'doc'" },
