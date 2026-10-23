@@ -17,6 +17,14 @@ stages:
   - sonarqube
   - deploy
 
+# Enforces pip>=26.2.2
+# See https://discuss.python.org/t/information-for-python-users-regarding-emudhra-emsign-ca-certificate-security-incident/109576
+.bootstrap-pip:
+  before_script:
+    - &bootstrap-pip >-
+      python3 -m pip install --no-cache-dir --upgrade
+      "pip @ https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl#sha256=fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70"
+
 static:
   stage: static-checks
   image: "harbor.cta-observatory.org/proxy_cache/python:3.12"
@@ -37,7 +45,8 @@ static:
 
   before_script:
     - python --version
-    - python -m pip install "uv==0.13.5"
+    - *bootstrap-pip
+    - python3 -m pip install "uv==0.13.5"
     - uv pip install --system "prek==0.5.2"
 
   script:
@@ -80,6 +89,7 @@ tests-with-cov:
   image: "harbor.cta-observatory.org/proxy_cache/astral/uv:0.13.5-python3.12-trixie"
 
   variables:
+    GIT_DEPTH: "0"
     UV_CACHE_DIR: "${CI_PROJECT_DIR}/.cache/uv"
 
   cache:
@@ -96,10 +106,13 @@ tests-with-cov:
 
   script:
     - uv run --no-sync pytest -v --color=yes --doctest-modules --doctest-glob='docs/**/*.rst' --ignore-glob='src/sdc_download/_dev_version/*' --cov --cov-report=xml
+    - uv run --no-sync python -c "import sdc_download; print('PROJECT_VERSION=' + sdc_download.__version__)" > project-version.env
 
   artifacts:
     paths:
       - coverage.xml
+    reports:
+      dotenv: project-version.env
 
 build-python-dist:
   stage: test
@@ -119,20 +132,15 @@ sonarqube:
     - job: tests-with-cov
       artifacts: true
   image:
-    name: "harbor.cta-observatory.org/proxy_cache/sonarsource/sonar-scanner-cli:11"
+    name: "harbor.cta-observatory.org/proxy_cache/sonarsource/sonar-scanner-cli:12.2.0.4256_8.1.0"
     entrypoint: [""]
 
   variables:
     SONAR_USER_HOME: "${CI_PROJECT_DIR}/.sonar"
     GIT_DEPTH: "0"
 
-  before_script:
-    - python3 -m ensurepip
-    - python3 -m pip install setuptools_scm
-    - PROJECT_VERSION=$(python3 -m setuptools_scm)
-
   script:
-    - sonar-scanner -Dsonar.projectVersion=${PROJECT_VERSION}
+    - sonar-scanner -Dsonar.projectVersion="${PROJECT_VERSION}"
 
 build-docs:
   stage: test
@@ -152,7 +160,8 @@ build-docs:
 
   before_script:
     - python --version
-    - python -m pip install "uv==0.13.5"
+    - *bootstrap-pip
+    - python3 -m pip install "uv==0.13.5"
     - uv sync --locked --no-default-groups --extra doc
 
   script:
@@ -194,7 +203,8 @@ pages:
     - job: build-docs
       artifacts: true
   before_script:
-    - pip install git+https://gitlab.cta-observatory.org/cta-computing/common/gitlab-multi-version-sphinx/
+    - *bootstrap-pip
+    - python3 -m pip install git+https://gitlab.cta-observatory.org/cta-computing/common/gitlab-multi-version-sphinx/
   script:
     - gitlab_multi_version_sphinx -v
     - find public -maxdepth 1
