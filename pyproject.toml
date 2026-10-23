@@ -41,7 +41,7 @@ test = [
 doc = [
   "sphinx",
   "numpydoc",
-  "ctao-sphinx-theme~=0.1.2",
+  "ctao-sphinx-theme~=0.2.0",
   "sphinx-changelog",
 ]
 dev = [

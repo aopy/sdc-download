@@ -354,7 +354,7 @@ dev = [
 requires-dist = [
     { name = "certifi", specifier = ">=2026.10.19" },
     { name = "ctao-sdc-download", extras = ["dev", "doc", "test"], marker = "extra == 'all'" },
-    { name = "ctao-sphinx-theme", marker = "extra == 'doc'", specifier = "~=0.1.2" },
+    { name = "ctao-sphinx-theme", marker = "extra == 'doc'", specifier = "~=0.2.0" },
     { name = "numpydoc", marker = "extra == 'doc'" },
     { name = "pytest", marker = "extra == 'test'" },
     { name = "pytest-cov", marker = "extra == 'test'" },
@@ -376,16 +376,16 @@ dev = [
 
 [[package]]
 name = "ctao-sphinx-theme"
-version = "0.1.7"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydata-sphinx-theme" },
     { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/f1/c349f9e0bbca7a28fca1f4edf0c1b7035312df131f25cb0ecab35fa304bc/ctao_sphinx_theme-0.1.7.tar.gz", hash = "sha256:55d8ebe3f07da9a40c83c69d0b746cb00d3ef78c4e0bc7355427cfa0b64819cd", size = 2473504, upload-time = "2026-06-05T09:40:06.469Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/13/c2/24394fa223c36b61dc542e4df200b7f937fe66400ba1029d95abe7818d98/ctao_sphinx_theme-0.2.0.tar.gz", hash = "sha256:68758470d8aa00dfe9f4544939225c3a191b4b7a0795baff05b0cded01ed39d5", size = 2473575, upload-time = "2026-06-05T09:49:07.433Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c0/87/0f3d1d61f7a48c29c709a46add4d47feceb57aa1fae4eb3655390d915676/ctao_sphinx_theme-0.1.7-py3-none-any.whl", hash = "sha256:603fed39f1f937d4caa4fd7010a9a8a74e051b03bd6406786beac67e8ea37683", size = 2499692, upload-time = "2026-06-05T09:40:04.878Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/59/9cf76d6c9e2b113ff63670ed97d9e64d62b52d6528a1e0dbc07041a67a0d/ctao_sphinx_theme-0.2.0-py3-none-any.whl", hash = "sha256:139109ec44cbbedc48091f871b6cb7ededf37739cf37e2d958328cf568473706", size = 2499693, upload-time = "2026-06-05T09:49:05.471Z" },
 ]
 
 [[package]]
@@ -597,7 +597,7 @@ wheels = [
 
 [[package]]
 name = "pydata-sphinx-theme"
-version = "0.16.1"
+version = "0.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "accessible-pygments" },
@@ -610,9 +610,9 @@ dependencies = [
     { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/00/20/bb50f9de3a6de69e6abd6b087b52fa2418a0418b19597601605f855ad044/pydata_sphinx_theme-0.16.1.tar.gz", hash = "sha256:a08b7f0b7f70387219dc659bff0893a7554d5eb39b59d3b8ef37b8401b7642d7", size = 2412693, upload-time = "2024-12-17T10:53:39.537Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ad/81/b3fdc8b74d0cfed9e623a0fef9932376800da5daa1a85d1224cac4c131a3/pydata_sphinx_theme-0.18.0.tar.gz", hash = "sha256:b4abc95ab02600872e060db07c79e056e87b7ea653ab1ffd0e0b1fa75a3003d4", size = 5004260, upload-time = "2026-05-20T08:32:28.897Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e2/0d/8ba33fa83a7dcde13eb3c1c2a0c1cc29950a048bfed6d9b0d8b6bd710b4c/pydata_sphinx_theme-0.16.1-py3-none-any.whl", hash = "sha256:225331e8ac4b32682c18fcac5a57a6f717c4e632cea5dd0e247b55155faeccde", size = 6723264, upload-time = "2024-12-17T10:53:35.645Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/cd/e0eda602060f9dc99068f8e54490812d9d34ebb134043ff0ae594cf721a4/pydata_sphinx_theme-0.18.0-py3-none-any.whl", hash = "sha256:fbe5401f26642d487e3c5b6dfcbf69b3b1d579e80dcc479a429632abe0a13929", size = 6200747, upload-time = "2026-05-20T08:32:26.646Z" },
 ]
 
 [[package]]
