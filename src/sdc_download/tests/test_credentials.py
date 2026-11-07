@@ -1,0 +1,168 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from sdc_download.credentials import Credentials, private_read, private_write
+from sdc_download.manifest import DownloadError
+
+
+@pytest.fixture
+def credentials(tmp_path, monkeypatch):
+    monkeypatch.delenv("SDC_TOKEN", raising=False)
+    client = Credentials("https://portal.example", cache_dir=tmp_path / "credentials")
+    yield client
+    client.close()
+
+
+def test_owner_only_persistence(tmp_path):
+    path = tmp_path / "private" / "token.json"
+    private_write(path, {"refresh_token": "SECRET"})
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    assert private_read(path)["refresh_token"] == "SECRET"
+    path.chmod(0o644)
+    with pytest.raises(DownloadError):
+        private_read(path)
+
+
+def test_parallel_refresh_only_once(credentials, monkeypatch):
+    credentials.metadata = {
+        "issuer": "https://iam.example/",
+        "token_endpoint": "https://iam.example/token",
+    }
+    credentials.state = {"refresh_token": "refresh"}
+    calls = []
+
+    def request(method, url, **kwargs):
+        calls.append(kwargs["data"])
+        return {
+            "access_token": "fresh",
+            "token_type": "Bearer",
+            "expires_in": 300,
+            "refresh_token": "rotated",
+        }
+
+    monkeypatch.setattr(credentials, "_request", request)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        assert (
+            list(pool.map(lambda _: credentials.token(), range(20))) == ["fresh"] * 20
+        )
+    assert len(calls) == 1
+    saved = private_read(credentials.path)
+    assert saved["refresh_token"] == "rotated"
+    assert "access_token" not in saved
+    assert credentials.token(rejected="old") == "fresh"
+
+
+def test_external_token_no_refresh(credentials, monkeypatch):
+    monkeypatch.setenv("SDC_TOKEN", "external")
+    assert credentials.token() == "external"
+    with pytest.raises(DownloadError, match="rejected"):
+        credentials.token(rejected="external")
+
+
+def test_device_poll_slowdown(credentials, monkeypatch):
+    credentials.metadata = {
+        "issuer": "https://iam.example/",
+        "token_endpoint": "https://iam.example/token",
+        "device_authorization_endpoint": "https://iam.example/device",
+    }
+    answers = iter(
+        [
+            {
+                "verification_uri": "https://iam.example/verify",
+                "user_code": "ABCD",
+                "device_code": "secret-device",
+                "interval": 1,
+                "expires_in": 60,
+            },
+            {"error": "authorization_pending"},
+            {"error": "slow_down"},
+            {
+                "access_token": "access",
+                "refresh_token": "refresh",
+                "token_type": "Bearer",
+                "expires_in": 300,
+            },
+        ]
+    )
+    monkeypatch.setattr(credentials, "_request", lambda *a, **k: next(answers))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    assert credentials.token() == "access"
+    assert sleeps == [1, 1, 6]
+
+
+def test_noninteractive_never_prompts(credentials, monkeypatch):
+    credentials.metadata = {"issuer": "https://iam.example/"}
+    credentials.non_interactive = True
+    with pytest.raises(DownloadError, match="interactively"):
+        credentials.token()
+
+
+def test_discovery_origin_and_issuer(credentials, monkeypatch):
+    answers = iter(
+        [
+            {
+                "resource": credentials.gateway,
+                "authorization_servers": ["https://iam.example/"],
+            },
+            {"issuer": "https://evil.example/"},
+        ]
+    )
+    monkeypatch.setattr(credentials, "_request", lambda *a, **k: next(answers))
+    with pytest.raises(DownloadError, match="issuer"):
+        credentials.token()
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        ("invalid_scope", "must allow openid, offline_access and wlcg.groups"),
+        ("invalid_client", "Check --client-id"),
+        ("unauthorized_client", "device-code grant"),
+        ("unknown_error", "rejected the device authorization"),
+    ],
+)
+def test_device_authorization_errors(credentials, monkeypatch, error, message):
+    credentials.metadata = {
+        "device_authorization_endpoint": "https://iam.example/device"
+    }
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(
+        credentials,
+        "_request",
+        lambda *a, **k: {"error": error, "error_description": "SENSITIVE"},
+    )
+    with pytest.raises(DownloadError, match=message) as caught:
+        credentials.token()
+    assert "SENSITIVE" not in str(caught.value)
+
+
+@pytest.mark.parametrize("interval_fields", [{}, {"interval": None}])
+def test_device_optional_interval(credentials, monkeypatch, interval_fields):
+    credentials.metadata = {
+        "issuer": "https://iam.example/",
+        "token_endpoint": "https://iam.example/token",
+        "device_authorization_endpoint": "https://iam.example/device",
+    }
+    answers = iter(
+        [
+            {
+                "verification_uri": "https://iam.example/verify",
+                "user_code": "ABCD",
+                "device_code": "secret-device",
+                "expires_in": 60,
+                **interval_fields,
+            },
+            {"access_token": "access", "token_type": "Bearer", "expires_in": 300},
+        ]
+    )
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(credentials, "_request", lambda *a, **k: next(answers))
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    assert credentials.token() == "access"
+    assert sleeps == [5]

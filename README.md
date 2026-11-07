@@ -23,9 +23,6 @@ sdc-download --help
 sdc-download --version
 ```
 
-Running `sdc-download` without arguments also displays help. Manifest loading,
-authentication, and file downloads are not available yet.
-
 See [Getting started](docs/getting-started.rst) for the full setup instructions.
 
 ## Development
@@ -37,3 +34,21 @@ uv tool install prek
 prek install -f
 prek run --all-files
 ```
+
+## Authenticated manifest downloads
+
+Create a download in the portal, save its token-free NDJSON manifest, then run:
+
+```sh
+sdc-download manifest.ndjson --output-dir ./ctao-data
+```
+
+The first run asks you to approve the portal hostname and sign in through IAM's
+browser/device flow. Downloads use five workers by default (`--jobs 1` is
+sequential), renew gateway credentials, retry transient failures, and resume
+safe partial files. Gateway credentials are never forwarded to storage.
+
+See [Getting started](docs/getting-started.rst) for installation, unattended
+credentials, verification/report semantics and the Linux/macOS support scope.
+This implementation requires a portal deployed with the matching manifest download API
+and IAM client configuration; installing the CLI alone does not enable it.

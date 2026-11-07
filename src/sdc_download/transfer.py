@@ -1,0 +1,382 @@
+"""Bounded parallel transfers with gateway-only authentication and resumable files."""
+
+import hashlib
+import json
+import os
+import re
+import stat
+import tempfile
+import threading
+import zlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from urllib.parse import urljoin
+
+import requests
+
+from .manifest import DownloadError, origin
+
+
+class RetryTransferError(Exception):
+    """A transient network or service failure with a safe retry delay."""
+
+    def __init__(self, delay=1):
+        """Keep only a delay, never an exception containing a signed URL."""
+        self.delay = delay
+
+
+def retry_delay(value, fallback=1):
+    """Interpret both HTTP Retry-After forms without shortening a server delay."""
+    if not value:
+        return fallback
+    try:
+        return max(0, float(value))
+    except ValueError:
+        try:
+            return max(
+                0, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
+            )
+        except (ValueError, TypeError, OverflowError):
+            return fallback
+
+
+def secure_open(path, flags):
+    """Open a regular file without following a destination symlink."""
+    if path.is_symlink():
+        raise DownloadError("Refusing a symbolic link in the download directory.")
+    fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise DownloadError("Download destination is not a regular file.")
+    return fd
+
+
+def atomic_json(path, value):
+    """Replace local bookkeeping atomically using owner-only permissions."""
+    fd, temporary = tempfile.mkstemp(prefix=".sdc-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(value, stream)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def read_json(path):
+    """Read a sidecar without following symlinks; absent sidecars are empty."""
+    try:
+        with os.fdopen(secure_open(path, os.O_RDONLY)) as stream:
+            return json.load(stream)
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def digest_file(path, algorithm="sha256"):
+    """Compute integrity digests in bounded memory."""
+    checksum = (
+        1 if algorithm == "adler32" else hashlib.new(algorithm, usedforsecurity=False)
+    )
+    with os.fdopen(secure_open(path, os.O_RDONLY), "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            if algorithm == "adler32":
+                checksum = zlib.adler32(chunk, checksum)
+            else:
+                checksum.update(chunk)
+    return (
+        f"{checksum & 0xFFFFFFFF:08x}"
+        if algorithm == "adler32"
+        else checksum.hexdigest()
+    )
+
+
+def verify(path, entry):
+    """Verify exact sizes and catalogue checksums when provided."""
+    if entry.size is not None and path.stat().st_size != entry.size:
+        return False
+    return (
+        not entry.checksum
+        or digest_file(path, entry.checksum["algorithm"]).lower()
+        == entry.checksum["value"].lower()
+    )
+
+
+class Downloader:
+    """Download independent files using a fixed worker pool and per-file retries."""
+
+    def __init__(self, credentials, output_dir, *, jobs=5, attempts=3, ca=True):
+        """Configure concurrency, retries, verified TLS and cooperative cancellation."""
+        self.credentials = credentials
+        self.directory = Path(output_dir)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.jobs = jobs
+        self.attempts = attempts
+        self.ca = ca
+        self.stop = threading.Event()
+
+    def _response(self, session, entry, headers):
+        # Each attempt starts with the permanent gateway URL, never a saved door URL.
+        token = self.credentials.token()
+        url = entry.url
+        gateway = True
+        refreshed = False
+        for _ in range(8):
+            request_headers = dict(headers)
+            if gateway:
+                request_headers["Authorization"] = "Bearer " + token
+            session.cookies.clear()
+            response = session.get(
+                url,
+                headers=request_headers,
+                stream=True,
+                allow_redirects=False,
+                timeout=(15, 60),
+                verify=self.ca,
+            )
+            if gateway and response.status_code == 401 and not refreshed:
+                response.close()
+                token = self.credentials.token(rejected=token)
+                refreshed = True
+                continue
+            if response.status_code in (301, 302, 303, 307, 308):
+                location = response.headers.get("Location")
+                response.close()
+                if not location:
+                    raise DownloadError(
+                        "A download redirect was missing its destination."
+                    )
+                url = urljoin(url, location)
+                origin(url)  # Reject HTTP downgrade and URL user/password credentials.
+                # Crucial: strip Authorization on the FIRST redirect, even same-origin.
+                gateway = False
+                continue
+            return response
+        raise DownloadError("Too many download redirects.")
+
+    def _attempt(self, session, entry, partial, state_path, fingerprint):
+        state = read_json(state_path)
+        offset = partial.stat().st_size if partial.exists() else 0
+        # A checksum can validate a resumed object; otherwise require strong ETag.
+        resume = state.get("fingerprint") == fingerprint and (
+            entry.checksum or state.get("etag")
+        )
+        if not resume:
+            offset = 0
+        headers = {"Accept-Encoding": "identity"}
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
+            if state.get("etag"):
+                headers["If-Range"] = state["etag"]
+        with self._response(session, entry, headers) as response:
+            status = response.status_code
+            if status in (408, 425, 429, 500, 502, 503, 504):
+                raise RetryTransferError(
+                    retry_delay(response.headers.get("Retry-After"))
+                )
+            if status == 416 and offset:
+                total = re.fullmatch(
+                    r"bytes \*/([0-9]+)", response.headers.get("Content-Range", "")
+                )
+                if (
+                    total
+                    and int(total[1]) == offset
+                    and entry.checksum
+                    and verify(partial, entry)
+                ):
+                    return
+                # Unknown/inconsistent completion: restart through gateway next attempt.
+                with os.fdopen(secure_open(partial, os.O_WRONLY | os.O_TRUNC), "wb"):
+                    pass
+                raise RetryTransferError()
+            if status not in (200, 206):
+                raise DownloadError(
+                    f"Download rejected (HTTP {status}); recreate the download or sign in again."
+                )
+            if (
+                response.headers.get("Content-Encoding", "identity").lower()
+                != "identity"
+            ):
+                raise DownloadError("Storage returned unsupported content encoding.")
+            total = entry.size
+            if status == 206:
+                match = re.fullmatch(
+                    r"bytes ([0-9]+)-([0-9]+)/([0-9]+)",
+                    response.headers.get("Content-Range", ""),
+                )
+                if (
+                    not match
+                    or int(match[1]) != offset
+                    or int(match[2]) < offset
+                    or int(match[2]) + 1 != int(match[3])
+                ):
+                    raise DownloadError("Storage returned an inconsistent byte range.")
+                if total is not None and total != int(match[3]):
+                    raise DownloadError(
+                        "Storage byte length differs from catalogue metadata."
+                    )
+                total = int(match[3])
+                length = total - offset
+            else:
+                offset = (
+                    0  # If-Range failed or server ignored Range: replace partial bytes.
+                )
+                raw_length = response.headers.get("Content-Length")
+                length = (
+                    int(raw_length) if raw_length and raw_length.isdecimal() else None
+                )
+                if total is not None and length is not None and total != length:
+                    raise DownloadError(
+                        "Storage byte length differs from catalogue metadata."
+                    )
+            etag = response.headers.get("ETag", "")
+            strong = etag if etag.startswith('"') and etag.endswith('"') else None
+            if (
+                status == 206
+                and state.get("etag")
+                and strong
+                and strong != state["etag"]
+            ):
+                raise DownloadError("Storage object changed while resuming.")
+            atomic_json(state_path, {"fingerprint": fingerprint, "etag": strong})
+            flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if offset else os.O_TRUNC)
+            received = 0
+            with os.fdopen(
+                secure_open(partial, flags), "ab" if offset else "wb"
+            ) as stream:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if self.stop.is_set():
+                        raise DownloadError("Download interrupted; rerun to resume.")
+                    stream.write(chunk)
+                    received += len(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if length is not None and received != length:
+                raise RetryTransferError()
+            if not verify(partial, entry):
+                # Discard corrupt content before trying again, never append to it.
+                with os.fdopen(secure_open(partial, os.O_WRONLY | os.O_TRUNC), "wb"):
+                    pass
+                raise RetryTransferError()
+
+    def _file(self, entry):
+        destination = self.directory / entry.filename
+        tag = hashlib.sha256(entry.filename.encode()).hexdigest()
+        partial = self.directory / (".sdc-" + tag + ".part")
+        sidecar = self.directory / (".sdc-" + tag + ".json")
+        receipt = self.directory / (".sdc-" + tag + ".done.json")
+        lock_path = self.directory / (".sdc-" + tag + ".lock")
+        fingerprint = hashlib.sha256(
+            json.dumps([entry.url, entry.size, entry.checksum], sort_keys=True).encode()
+        ).hexdigest()
+        # Advisory file locks are automatically released on crashes, unlike marker locks.
+        import fcntl
+
+        with os.fdopen(secure_open(lock_path, os.O_RDWR | os.O_CREAT), "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise DownloadError(
+                    "Another process is already downloading this filename."
+                ) from None
+            if destination.exists() or destination.is_symlink():
+                if entry.checksum and verify(destination, entry):
+                    return {
+                        "filename": entry.filename,
+                        "status": "existing_verified",
+                        "bytes": destination.stat().st_size,
+                    }
+                saved = read_json(receipt)
+                if (
+                    saved.get("fingerprint") == fingerprint
+                    and saved.get("sha256") == digest_file(destination)
+                    and verify(destination, entry)
+                ):
+                    return {
+                        "filename": entry.filename,
+                        "status": "existing_verified",
+                        "bytes": destination.stat().st_size,
+                    }
+                raise DownloadError(
+                    "An unverified file already exists; choose another output directory."
+                )
+            with requests.Session() as session:
+                session.trust_env = (
+                    False  # Prevent .netrc from adding credentials to storage.
+                )
+                for attempt in range(self.attempts):
+                    try:
+                        self._attempt(session, entry, partial, sidecar, fingerprint)
+                        # link() publishes atomically and fails if a target already exists.
+                        checksum = digest_file(partial)
+                        os.link(partial, destination, follow_symlinks=False)
+                        partial.unlink()
+                        sidecar.unlink(missing_ok=True)
+                        atomic_json(
+                            receipt, {"fingerprint": fingerprint, "sha256": checksum}
+                        )
+                        return {
+                            "filename": entry.filename,
+                            "status": "downloaded",
+                            "bytes": destination.stat().st_size,
+                            "catalogue_checksum_verified": bool(entry.checksum),
+                        }
+                    except (
+                        requests.ConnectionError,
+                        requests.Timeout,
+                        requests.exceptions.ChunkedEncodingError,
+                        ConnectionResetError,
+                        ConnectionAbortedError,
+                        BrokenPipeError,
+                        RetryTransferError,
+                    ) as exc:
+                        delay = (
+                            exc.delay
+                            if isinstance(exc, RetryTransferError)
+                            else min(2**attempt, 30)
+                        )
+                        if attempt + 1 == self.attempts:
+                            raise DownloadError(
+                                "Transfer failed after retries; rerun to resume."
+                            ) from None
+                        if self.stop.wait(delay):
+                            raise DownloadError(
+                                "Download interrupted; rerun to resume."
+                            ) from None
+            raise DownloadError("Transfer did not complete.")
+
+    def _safe_file(self, entry):
+        try:
+            return self._file(entry)
+        except DownloadError as exc:
+            return {"filename": entry.filename, "status": "failed", "message": str(exc)}
+        except (OSError, ValueError, requests.RequestException):
+            # Exception strings can contain signed storage URLs: never print them.
+            return {
+                "filename": entry.filename,
+                "status": "failed",
+                "message": "Local file or secure connection error.",
+            }
+
+    def run(self, entries):
+        """Download in parallel and return deterministic, credential-free results."""
+        # Obtain credentials on the main thread so interactive login appears once.
+        self.credentials.token()
+        results = {}
+        with ThreadPoolExecutor(max_workers=self.jobs) as executor:
+            pending = {
+                executor.submit(self._safe_file, entry): index
+                for index, entry in enumerate(entries)
+            }
+            try:
+                for future in as_completed(pending):
+                    result = future.result()
+                    results[pending[future]] = result
+                    print(f"{result['filename']}: {result['status']}", flush=True)
+            except KeyboardInterrupt:
+                self.stop.set()
+                for future in pending:
+                    future.cancel()
+                raise
+        return [results[index] for index in range(len(entries))]
