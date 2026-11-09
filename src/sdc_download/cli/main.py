@@ -1,6 +1,7 @@
 """Command-line entry point for authenticated manifest downloads."""
 
 import os
+import ssl
 import sys
 from argparse import ArgumentParser
 from datetime import UTC, datetime
@@ -46,12 +47,22 @@ def main(argv=None):
     parser.add_argument(
         "--ca-file",
         default=os.environ.get("REQUESTS_CA_BUNDLE"),
-        help="additional trusted CA bundle",
+        help="PEM CA bundle replacing the default trust bundle",
     )
     args = parser.parse_args(argv)
     credentials = None
     try:
         entries, gateway = load_manifest(args.manifest)
+        if args.ca_file:
+            # Fail before login with an actionable error, not a download-file error.
+            try:
+                ssl.create_default_context(cafile=args.ca_file)
+            except (OSError, ValueError):
+                raise DownloadError(
+                    "Cannot load the CA certificate bundle. Check --ca-file or "
+                    "REQUESTS_CA_BUNDLE: the file must exist, be readable, and "
+                    "contain valid PEM CA certificates."
+                ) from None
         if args.gateway:
             if (
                 args.gateway.rstrip("/") != origin(args.gateway)

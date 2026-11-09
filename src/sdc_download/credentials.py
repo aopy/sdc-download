@@ -17,6 +17,17 @@ from .manifest import DownloadError, origin
 
 
 def private_write(path, data):
+    """Persist credentials with an actionable, credential-free filesystem error."""
+    try:
+        _private_write(path, data)
+    except OSError:
+        raise DownloadError(
+            "Could not save login credentials. Set SDC_CONFIG_DIR to a writable "
+            "private directory owned by you, then sign in again."
+        ) from None
+
+
+def _private_write(path, data):
     """Atomically write an owner-only credential file without following symlinks."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -240,6 +251,8 @@ class Credentials:
                     "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
                     "device_code": device,
                     "client_id": self.client_id,
+                    # IAM needs the intended resource on token requests too.
+                    "audience": self.gateway,
                 },
             )
             error = result.get("error")
@@ -299,6 +312,7 @@ class Credentials:
                         "grant_type": "refresh_token",
                         "refresh_token": refresh,
                         "client_id": self.client_id,
+                        "audience": self.gateway,
                     },
                 )
                 if "error" not in result:

@@ -49,6 +49,7 @@ def test_parallel_refresh_only_once(credentials, monkeypatch):
             list(pool.map(lambda _: credentials.token(), range(20))) == ["fresh"] * 20
         )
     assert len(calls) == 1
+    assert calls[0]["audience"] == credentials.gateway
     saved = private_read(credentials.path)
     assert saved["refresh_token"] == "rotated"
     assert "access_token" not in saved
@@ -87,12 +88,20 @@ def test_device_poll_slowdown(credentials, monkeypatch):
             },
         ]
     )
-    monkeypatch.setattr(credentials, "_request", lambda *a, **k: next(answers))
+    calls = []
+
+    def request(method, url, **kwargs):
+        calls.append(kwargs["data"])
+        return next(answers)
+
+    monkeypatch.setattr(credentials, "_request", request)
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     sleeps = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
     assert credentials.token() == "access"
     assert sleeps == [1, 1, 6]
+    assert len(calls) == 4
+    assert all(call["audience"] == credentials.gateway for call in calls)
 
 
 def test_noninteractive_never_prompts(credentials, monkeypatch):
@@ -166,3 +175,21 @@ def test_device_optional_interval(credentials, monkeypatch, interval_fields):
     monkeypatch.setattr(time, "sleep", sleeps.append)
     assert credentials.token() == "access"
     assert sleeps == [5]
+
+
+@pytest.mark.parametrize("operation", ["mkdir", "replace"])
+def test_credential_write_failure_is_actionable(tmp_path, monkeypatch, operation):
+    from pathlib import Path
+
+    def fail(*args, **kwargs):
+        raise PermissionError("SENSITIVE filesystem details")
+
+    if operation == "mkdir":
+        monkeypatch.setattr(Path, "mkdir", fail)
+    else:
+        monkeypatch.setattr("sdc_download.credentials.os.replace", fail)
+    with pytest.raises(DownloadError, match="SDC_CONFIG_DIR") as caught:
+        private_write(tmp_path / "private" / "token.json", {"refresh_token": "SECRET"})
+    assert "SENSITIVE" not in str(caught.value)
+    assert "SECRET" not in str(caught.value)
+    assert not list(tmp_path.rglob(".credentials-*"))

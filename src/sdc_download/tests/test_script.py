@@ -32,3 +32,31 @@ def test_missing_manifest_file():
 
     assert result.returncode == 1
     assert "Could not read or write" in result.stderr
+
+
+@pytest.mark.parametrize("bundle_kind", ["missing", "invalid", "directory"])
+@pytest.mark.parametrize("use_env", [False, True])
+def test_invalid_ca_bundle_before_login(
+    tmp_path, monkeypatch, capsys, bundle_kind, use_env
+):
+    from sdc_download.cli.main import main
+
+    manifest = tmp_path / "manifest.urls"
+    manifest.write_text(
+        "https://portal.example/api/v1/downloads/" + "a" * 32 + "/files/1\n"
+    )
+    bundle = tmp_path / "ca.pem"
+    if bundle_kind == "invalid":
+        bundle.write_text("not a certificate")
+    elif bundle_kind == "directory":
+        bundle.mkdir()
+    arguments = [str(manifest)]
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    if use_env:
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(bundle))
+    else:
+        arguments.extend(["--ca-file", str(bundle)])
+    assert main(arguments) == 1
+    captured = capsys.readouterr()
+    assert "Cannot load the CA certificate bundle" in captured.err
+    assert "Trust " not in captured.out
