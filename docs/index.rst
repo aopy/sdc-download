@@ -10,6 +10,8 @@ Command-line tool for downloading CTAO SDC data
     :caption: Contents:
 
     getting-started
+    user-guide
+    development
     reference
     changelog
 

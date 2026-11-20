@@ -193,3 +193,58 @@ def test_credential_write_failure_is_actionable(tmp_path, monkeypatch, operation
     assert "SENSITIVE" not in str(caught.value)
     assert "SECRET" not in str(caught.value)
     assert not list(tmp_path.rglob(".credentials-*"))
+
+
+def test_rotated_credentials_survive_write_failure(credentials, monkeypatch, capsys):
+    credentials.metadata = {
+        "issuer": "https://iam.example/",
+        "token_endpoint": "https://iam.example/token",
+    }
+    credentials.state = {"refresh_token": "old-refresh"}
+    calls = []
+
+    def request(method, url, **kwargs):
+        calls.append(kwargs["data"]["refresh_token"])
+        return {
+            "access_token": f"access-{len(calls)}",
+            "refresh_token": f"rotated-{len(calls)}",
+            "token_type": "Bearer",
+            "expires_in": 300,
+        }
+
+    def fail(*args, **kwargs):
+        raise DownloadError("SECRET write failure")
+
+    monkeypatch.setattr(credentials, "_request", request)
+    monkeypatch.setattr("sdc_download.credentials.private_write", fail)
+    assert credentials.token() == "access-1"
+    assert credentials.token() == "access-1"
+    assert credentials.token(rejected="access-1") == "access-2"
+    assert calls == ["old-refresh", "rotated-1"]
+    assert credentials.state["refresh_token"] == "rotated-2"
+    warning = capsys.readouterr().err
+    assert warning.count("Warning:") == 1
+    assert "next run may require a new login" in warning
+    assert "SECRET" not in warning
+    assert "rotated-" not in warning
+
+
+def test_invalid_cached_refresh_can_login_when_cache_unwritable(
+    credentials, monkeypatch
+):
+    credentials.metadata = {
+        "issuer": "https://iam.example/",
+        "token_endpoint": "https://iam.example/token",
+    }
+    credentials.state = {"refresh_token": "used-refresh"}
+    monkeypatch.setattr(
+        credentials, "_request", lambda *a, **k: {"error": "invalid_grant"}
+    )
+
+    def fail(*args, **kwargs):
+        raise DownloadError("private cache unavailable")
+
+    monkeypatch.setattr("sdc_download.credentials.private_write", fail)
+    monkeypatch.setattr(credentials, "_login", lambda: "new-login")
+    assert credentials.token() == "new-login"
+    assert credentials.state == {}

@@ -25,7 +25,7 @@ def main(argv=None):
     """Authenticate to a trusted gateway and download a token-free manifest."""
     parser = ArgumentParser(
         prog="sdc-download",
-        description="Download CTAO data from a credential-free manifest.",
+        description="Download CTAO SDC data from a credential-free manifest.",
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"

@@ -104,6 +104,7 @@ class Credentials:
         )
         self.state = {}
         self.metadata = None
+        self._cache_warning_shown = False
 
     def close(self):
         """Close the identity-service connection pool."""
@@ -187,16 +188,29 @@ class Credentials:
             "expires_at": time.time() + lifetime,
             "refresh_token": refresh,
         }
-        # Only the refresh credential is persisted; access tokens stay in memory.
-        private_write(
-            self.path,
-            {
-                key: value
-                for key, value in self.state.items()
-                if key not in ("access_token", "expires_at")
-            },
-        )
+        self._save_cache()
         return result["access_token"]
+
+    def _save_cache(self):
+        # A rotated refresh token must remain usable in memory even if disk is full.
+        try:
+            private_write(
+                self.path,
+                {
+                    key: value
+                    for key, value in self.state.items()
+                    if key not in ("access_token", "expires_at")
+                },
+            )
+        except (DownloadError, OSError):
+            if not self._cache_warning_shown:
+                print(
+                    "Warning: could not save login credentials. This run can continue, "
+                    "but the next run may require a new login. Check SDC_CONFIG_DIR "
+                    "permissions and available disk space.",
+                    file=sys.stderr,
+                )
+                self._cache_warning_shown = True
 
     def _login(self):
         if self.non_interactive or not sys.stdin.isatty():
@@ -322,5 +336,5 @@ class Credentials:
                         "Identity service could not refresh the session. Retry later."
                     )
                 self.state = {}
-                private_write(self.path, {})
+                self._save_cache()
             return self._login()

@@ -48,7 +48,8 @@ browser/device flow. Downloads use five workers by default (`--jobs 1` is
 sequential), renew gateway credentials, retry transient failures, and resume
 safe partial files. Gateway credentials are never forwarded to storage.
 
-See [Getting started](docs/getting-started.rst) for installation, unattended
-credentials, verification/report semantics and the Linux/macOS support scope.
+See [Getting started](docs/getting-started.rst) for installation, the
+[User guide](docs/user-guide.rst) for credentials and verification, and
+[Development](docs/development.rst) for local HTTPS setup.
 This implementation requires a portal deployed with the matching manifest download API
 and IAM client configuration; installing the CLI alone does not enable it.

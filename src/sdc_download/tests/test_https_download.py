@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -21,6 +22,7 @@ from sdc_download.transfer import Downloader
 
 BODY = b"CTAO-FITS-fixture\x00" * 20000
 DOWNLOAD_PATH = "/api/v1/downloads/" + "a" * 32 + "/files/"
+CANONICAL_PATH = "/v1/downloads/download-ABC/files/"
 
 
 @pytest.fixture
@@ -70,7 +72,7 @@ def storage(tmp_path):
                     self.headers.get("Range"),
                 )
             )
-            if self.path.startswith(DOWNLOAD_PATH):
+            if self.path.startswith((DOWNLOAD_PATH, CANONICAL_PATH)):
                 if self.headers.get("Authorization") != "Bearer GATEWAY-SECRET":
                     self.send_response(401)
                 else:
@@ -183,9 +185,12 @@ def test_connection_loss_retries(storage, tmp_path):
     assert sum(path.startswith(DOWNLOAD_PATH) for path, _, _ in storage["seen"]) == 2
 
 
-def test_cli_reports_without_tokens(storage, tmp_path):
+@pytest.mark.parametrize("canonical", [False, True])
+def test_cli_reports_without_tokens(storage, tmp_path, canonical):
     manifest = tmp_path / "manifest.ndjson"
     entry = entries(storage)[0]
+    if canonical:
+        entry = replace(entry, url=storage["base"] + CANONICAL_PATH + "1")
     manifest.write_text(
         json.dumps(
             {

@@ -63,3 +63,64 @@ def test_metalink_and_url_list(tmp_path):
     path.write_text("<!DOCTYPE evil><metalink/>")
     with pytest.raises(DownloadError):
         load_manifest(path)
+
+
+@pytest.mark.parametrize("prefix", ["/v1", "/api/v1"])
+@pytest.mark.parametrize(
+    "download_id",
+    ["7f3c9a2e", "280e9c96-870f-41a4-b1ac-573f815fbace", "download_ABC-12"],
+)
+@pytest.mark.parametrize("format_name", ["urls", "ndjson", "metalink"])
+def test_gateway_paths_and_opaque_ids(tmp_path, prefix, download_id, format_name):
+    url = f"https://portal.example{prefix}/downloads/{download_id}/files/17"
+    content = url
+    if format_name == "ndjson":
+        content = json.dumps({"url": url})
+    elif format_name == "metalink":
+        content = f'<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file><url>{url}</url></file></metalink>'
+    p = tmp_path / "manifest"
+    p.write_text(content)
+    items, gateway = load_manifest(p)
+    assert gateway == "https://portal.example"
+    assert items[0].url == url
+    assert items[0].filename == f"download-{download_id}-17"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v1/downloads/../files/1",
+        "/v1/downloads/./files/1",
+        "/v1/downloads/%2e%2e/files/1",
+        "/v1/downloads/a%2fb/files/1",
+        "/v1/downloads/id/files/0",
+        "/v1/downloads/id/files/1/extra",
+        "/CTAO/Open-SDC/data/dl3.fits.gz",
+    ],
+)
+def test_reject_unsafe_or_non_gateway_paths(tmp_path, path):
+    p = tmp_path / "manifest"
+    p.write_text("https://portal.example" + path)
+    with pytest.raises(DownloadError):
+        load_manifest(p)
+
+
+@pytest.mark.parametrize(
+    "check", [{}, False, [], "sha256", {"algorithm": [], "value": "a"}]
+)
+def test_malformed_checksum(tmp_path, check):
+    p = tmp_path / "manifest"
+    p.write_text(json.dumps({"url": URL, "checksum": check}))
+    with pytest.raises(DownloadError):
+        load_manifest(p)
+
+
+def test_documented_manifest_loads():
+    from pathlib import Path
+
+    example = Path(__file__).resolve().parents[3] / "docs/examples/manifest.ndjson"
+    entries, gateway = load_manifest(example)
+    assert gateway == "https://portal.example"
+    assert entries[0].filename == "dl3-event-obs5000000001.fits.gz"
+    assert entries[0].size is None
+    assert entries[0].checksum is None

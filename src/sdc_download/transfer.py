@@ -1,5 +1,6 @@
 """Bounded parallel transfers with gateway-only authentication and resumable files."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -75,32 +76,45 @@ def read_json(path):
 
 
 def digest_file(path, algorithm="sha256"):
-    """Compute integrity digests in bounded memory."""
-    checksum = (
-        1 if algorithm == "adler32" else hashlib.new(algorithm, usedforsecurity=False)
-    )
+    """Compute an integrity digest in bounded memory."""
+    if algorithm == "adler32":
+        checksum = 1
+
+        def update(chunk):
+            nonlocal checksum
+            checksum = zlib.adler32(chunk, checksum)
+
+        def finish():
+            return f"{checksum & 0xFFFFFFFF:08x}"
+    else:
+        digest = hashlib.new(algorithm, usedforsecurity=False)
+        update, finish = digest.update, digest.hexdigest
     with os.fdopen(secure_open(path, os.O_RDONLY), "rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            if algorithm == "adler32":
-                checksum = zlib.adler32(chunk, checksum)
-            else:
-                checksum.update(chunk)
-    return (
-        f"{checksum & 0xFFFFFFFF:08x}"
-        if algorithm == "adler32"
-        else checksum.hexdigest()
-    )
+            update(chunk)
+    return finish()
 
 
-def verify(path, entry):
-    """Verify exact sizes and catalogue checksums when provided."""
+def verify(path, entry, *, sha256=None):
+    """Verify metadata, reusing an already computed SHA-256 when available."""
     if entry.size is not None and path.stat().st_size != entry.size:
         return False
-    return (
-        not entry.checksum
-        or digest_file(path, entry.checksum["algorithm"]).lower()
-        == entry.checksum["value"].lower()
+    if not entry.checksum:
+        return True
+    algorithm = entry.checksum["algorithm"]
+    digest = (
+        sha256
+        if algorithm == "sha256" and sha256 is not None
+        else digest_file(path, algorithm)
     )
+    return digest.lower() == entry.checksum["value"].lower()
+
+
+def reset_partial(partial, state_path):
+    """Discard stale resume information so the next attempt starts from byte zero."""
+    with os.fdopen(secure_open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC), "wb"):
+        pass
+    state_path.unlink(missing_ok=True)
 
 
 class Downloader:
@@ -179,16 +193,12 @@ class Downloader:
                 total = re.fullmatch(
                     r"bytes \*/([0-9]+)", response.headers.get("Content-Range", "")
                 )
-                if (
-                    total
-                    and int(total[1]) == offset
-                    and entry.checksum
-                    and verify(partial, entry)
-                ):
-                    return
+                if total and int(total[1]) == offset and entry.checksum:
+                    checksum = digest_file(partial)
+                    if verify(partial, entry, sha256=checksum):
+                        return checksum
                 # Unknown/inconsistent completion: restart through gateway next attempt.
-                with os.fdopen(secure_open(partial, os.O_WRONLY | os.O_TRUNC), "wb"):
-                    pass
+                reset_partial(partial, state_path)
                 raise RetryTransferError()
             if status not in (200, 206):
                 raise DownloadError(
@@ -211,11 +221,11 @@ class Downloader:
                     or int(match[2]) < offset
                     or int(match[2]) + 1 != int(match[3])
                 ):
-                    raise DownloadError("Storage returned an inconsistent byte range.")
+                    reset_partial(partial, state_path)
+                    raise RetryTransferError()
                 if total is not None and total != int(match[3]):
-                    raise DownloadError(
-                        "Storage byte length differs from catalogue metadata."
-                    )
+                    reset_partial(partial, state_path)
+                    raise RetryTransferError()
                 total = int(match[3])
                 length = total - offset
             else:
@@ -238,7 +248,8 @@ class Downloader:
                 and strong
                 and strong != state["etag"]
             ):
-                raise DownloadError("Storage object changed while resuming.")
+                reset_partial(partial, state_path)
+                raise RetryTransferError()
             atomic_json(state_path, {"fingerprint": fingerprint, "etag": strong})
             flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if offset else os.O_TRUNC)
             received = 0
@@ -254,11 +265,12 @@ class Downloader:
                 os.fsync(stream.fileno())
             if length is not None and received != length:
                 raise RetryTransferError()
-            if not verify(partial, entry):
+            checksum = digest_file(partial)
+            if not verify(partial, entry, sha256=checksum):
                 # Discard corrupt content before trying again, never append to it.
-                with os.fdopen(secure_open(partial, os.O_WRONLY | os.O_TRUNC), "wb"):
-                    pass
+                reset_partial(partial, state_path)
                 raise RetryTransferError()
+            return checksum
 
     def _file(self, entry):
         destination = self.directory / entry.filename
@@ -271,8 +283,6 @@ class Downloader:
             json.dumps([entry.url, entry.size, entry.checksum], sort_keys=True).encode()
         ).hexdigest()
         # Advisory file locks are automatically released on crashes, unlike marker locks.
-        import fcntl
-
         with os.fdopen(secure_open(lock_path, os.O_RDWR | os.O_CREAT), "w") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -307,9 +317,10 @@ class Downloader:
                 )
                 for attempt in range(self.attempts):
                     try:
-                        self._attempt(session, entry, partial, sidecar, fingerprint)
+                        checksum = self._attempt(
+                            session, entry, partial, sidecar, fingerprint
+                        )
                         # link() publishes atomically and fails if a target already exists.
-                        checksum = digest_file(partial)
                         os.link(partial, destination, follow_symlinks=False)
                         partial.unlink()
                         sidecar.unlink(missing_ok=True)
