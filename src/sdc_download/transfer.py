@@ -117,6 +117,66 @@ def reset_partial(partial, state_path):
     state_path.unlink(missing_ok=True)
 
 
+RETRY_STATUSES = (408, 425, 429, 500, 502, 503, 504)
+
+
+def _resume_headers(entry, partial, state, fingerprint):
+    """Return the resume offset and request headers for this attempt."""
+    offset = partial.stat().st_size if partial.exists() else 0
+    # A checksum can validate a resumed object; otherwise require a strong ETag.
+    if state.get("fingerprint") != fingerprint or not (
+        entry.checksum or state.get("etag")
+    ):
+        offset = 0
+    headers = {"Accept-Encoding": "identity"}
+    if offset:
+        headers["Range"] = f"bytes={offset}-"
+        if state.get("etag"):
+            headers["If-Range"] = state["etag"]
+    return offset, headers
+
+
+def _digest_if_complete(response, entry, partial, offset):
+    """Return the digest when a 416 shows the partial file is already complete."""
+    total = re.fullmatch(
+        r"bytes \*/([0-9]+)", response.headers.get("Content-Range", "")
+    )
+    if total and int(total[1]) == offset and entry.checksum:
+        checksum = digest_file(partial)
+        if verify(partial, entry, sha256=checksum):
+            return checksum
+    return None
+
+
+def _body_range(response, status, offset, size):
+    """Return (offset, length) of the body, or None for an unusable byte range."""
+    if status == 206:
+        match = re.fullmatch(
+            r"bytes ([0-9]+)-([0-9]+)/([0-9]+)",
+            response.headers.get("Content-Range", ""),
+        )
+        if (
+            not match
+            or int(match[1]) != offset
+            or int(match[2]) < offset
+            or int(match[2]) + 1 != int(match[3])
+            or (size is not None and size != int(match[3]))
+        ):
+            return None
+        return offset, int(match[3]) - offset
+    # 200: If-Range failed or the server ignored Range, so replace the partial bytes.
+    raw = response.headers.get("Content-Length")
+    length = int(raw) if raw and raw.isdecimal() else None
+    if size is not None and length is not None and size != length:
+        raise DownloadError("Storage byte length differs from catalogue metadata.")
+    return 0, length
+
+
+def _strong_etag(headers):
+    etag = headers.get("ETag", "")
+    return etag if etag.startswith('"') and etag.endswith('"') else None
+
+
 class Downloader:
     """Download independent files using a fixed worker pool and per-file retries."""
 
@@ -169,34 +229,32 @@ class Downloader:
             return response
         raise DownloadError("Too many download redirects.")
 
+    def _write_body(self, response, partial, offset):
+        flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if offset else os.O_TRUNC)
+        received = 0
+        with os.fdopen(secure_open(partial, flags), "ab" if offset else "wb") as stream:
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                if self.stop.is_set():
+                    raise DownloadError("Download interrupted; rerun to resume.")
+                stream.write(chunk)
+                received += len(chunk)
+            stream.flush()
+            os.fsync(stream.fileno())
+        return received
+
     def _attempt(self, session, entry, partial, state_path, fingerprint):
         state = read_json(state_path)
-        offset = partial.stat().st_size if partial.exists() else 0
-        # A checksum can validate a resumed object; otherwise require strong ETag.
-        resume = state.get("fingerprint") == fingerprint and (
-            entry.checksum or state.get("etag")
-        )
-        if not resume:
-            offset = 0
-        headers = {"Accept-Encoding": "identity"}
-        if offset:
-            headers["Range"] = f"bytes={offset}-"
-            if state.get("etag"):
-                headers["If-Range"] = state["etag"]
+        offset, headers = _resume_headers(entry, partial, state, fingerprint)
         with self._response(session, entry, headers) as response:
             status = response.status_code
-            if status in (408, 425, 429, 500, 502, 503, 504):
+            if status in RETRY_STATUSES:
                 raise RetryTransferError(
                     retry_delay(response.headers.get("Retry-After"))
                 )
             if status == 416 and offset:
-                total = re.fullmatch(
-                    r"bytes \*/([0-9]+)", response.headers.get("Content-Range", "")
-                )
-                if total and int(total[1]) == offset and entry.checksum:
-                    checksum = digest_file(partial)
-                    if verify(partial, entry, sha256=checksum):
-                        return checksum
+                checksum = _digest_if_complete(response, entry, partial, offset)
+                if checksum:
+                    return checksum
                 # Unknown/inconsistent completion: restart through gateway next attempt.
                 reset_partial(partial, state_path)
                 raise RetryTransferError()
@@ -209,60 +267,17 @@ class Downloader:
                 != "identity"
             ):
                 raise DownloadError("Storage returned unsupported content encoding.")
-            total = entry.size
-            if status == 206:
-                match = re.fullmatch(
-                    r"bytes ([0-9]+)-([0-9]+)/([0-9]+)",
-                    response.headers.get("Content-Range", ""),
-                )
-                if (
-                    not match
-                    or int(match[1]) != offset
-                    or int(match[2]) < offset
-                    or int(match[2]) + 1 != int(match[3])
-                ):
-                    reset_partial(partial, state_path)
-                    raise RetryTransferError()
-                if total is not None and total != int(match[3]):
-                    reset_partial(partial, state_path)
-                    raise RetryTransferError()
-                total = int(match[3])
-                length = total - offset
-            else:
-                offset = (
-                    0  # If-Range failed or server ignored Range: replace partial bytes.
-                )
-                raw_length = response.headers.get("Content-Length")
-                length = (
-                    int(raw_length) if raw_length and raw_length.isdecimal() else None
-                )
-                if total is not None and length is not None and total != length:
-                    raise DownloadError(
-                        "Storage byte length differs from catalogue metadata."
-                    )
-            etag = response.headers.get("ETag", "")
-            strong = etag if etag.startswith('"') and etag.endswith('"') else None
-            if (
-                status == 206
-                and state.get("etag")
-                and strong
-                and strong != state["etag"]
-            ):
+            body = _body_range(response, status, offset, entry.size)
+            etag = _strong_etag(response.headers)
+            changed = (
+                status == 206 and state.get("etag") and etag and etag != state["etag"]
+            )
+            if body is None or changed:
                 reset_partial(partial, state_path)
                 raise RetryTransferError()
-            atomic_json(state_path, {"fingerprint": fingerprint, "etag": strong})
-            flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if offset else os.O_TRUNC)
-            received = 0
-            with os.fdopen(
-                secure_open(partial, flags), "ab" if offset else "wb"
-            ) as stream:
-                for chunk in response.iter_content(chunk_size=1024 * 1024):
-                    if self.stop.is_set():
-                        raise DownloadError("Download interrupted; rerun to resume.")
-                    stream.write(chunk)
-                    received += len(chunk)
-                stream.flush()
-                os.fsync(stream.fileno())
+            offset, length = body
+            atomic_json(state_path, {"fingerprint": fingerprint, "etag": etag})
+            received = self._write_body(response, partial, offset)
             if length is not None and received != length:
                 raise RetryTransferError()
             checksum = digest_file(partial)
