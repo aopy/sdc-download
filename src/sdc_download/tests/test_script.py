@@ -89,3 +89,75 @@ def test_jobs_upper_bound_is_accepted():
 
     assert result.returncode == 1
     assert "Could not read or write" in result.stderr
+
+
+@pytest.fixture
+def gateway_run(tmp_path, monkeypatch):
+    """Run main() for a manifest on one host and record what it would contact."""
+    from sdc_download.cli import main as cli
+
+    seen = []
+
+    class FakeCredentials:
+        def __init__(self, gateway, **kwargs):
+            seen.append(gateway)
+
+        def close(self):
+            pass
+
+    class FakeDownloader:
+        def __init__(self, credentials, output_dir, **kwargs):
+            output_dir.mkdir(parents=True, exist_ok=True)
+
+        def run(self, entries):
+            return []
+
+    monkeypatch.setattr(cli, "Credentials", FakeCredentials)
+    monkeypatch.setattr(cli, "Downloader", FakeDownloader)
+    monkeypatch.delenv("SDC_GATEWAY", raising=False)
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+
+    def run(host, *options):
+        manifest = tmp_path / "manifest.urls"
+        manifest.write_text(f"https://{host}/v1/downloads/abc/files/1\n")
+        output = ["--output-dir", str(tmp_path / "out")]
+        return cli.main([str(manifest), *output, *options]), seen
+
+    return run
+
+
+def test_default_gateway_needs_no_prompt(gateway_run, monkeypatch):
+    from sdc_download.cli.main import DEFAULT_GATEWAY
+
+    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("prompted"))
+    code, seen = gateway_run(DEFAULT_GATEWAY.removeprefix("https://"))
+    assert code == 0
+    assert seen == [DEFAULT_GATEWAY]
+
+
+def test_manifest_for_other_host_stops_before_login(gateway_run, capsys):
+    code, seen = gateway_run("evil.example")
+    assert code == 1
+    assert seen == []
+    assert "https://evil.example" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("use_env", [False, True])
+def test_configured_gateway_replaces_default(gateway_run, monkeypatch, use_env):
+    options = []
+    if use_env:
+        monkeypatch.setenv("SDC_GATEWAY", "https://staging.example")
+    else:
+        options = ["--gateway", "https://staging.example"]
+    code, seen = gateway_run("staging.example", *options)
+    assert code == 0
+    assert seen == ["https://staging.example"]
+
+
+@pytest.mark.parametrize(
+    "gateway", ["http://staging.example", "https://staging.example/x"]
+)
+def test_invalid_gateway_setting_is_refused(gateway_run, gateway):
+    code, seen = gateway_run("staging.example", "--gateway", gateway)
+    assert code == 1
+    assert seen == []

@@ -13,6 +13,8 @@ from ..transfer import Downloader, atomic_json
 from ..version import __version__
 
 MAX_JOBS = 8
+# Placeholder: set to the production gateway origin before the first release. 
+DEFAULT_GATEWAY = "https://portal.example"
 
 
 def positive(value):
@@ -51,8 +53,8 @@ def main(argv=None):
     parser.add_argument("--attempts", type=positive, default=3)
     parser.add_argument(
         "--gateway",
-        default=os.environ.get("SDC_GATEWAY"),
-        help="explicit trusted HTTPS portal origin",
+        default=os.environ.get("SDC_GATEWAY") or DEFAULT_GATEWAY,
+        help="HTTPS origin of the gateway; also SDC_GATEWAY (default: %(default)s)",
     )
     parser.add_argument("--client-id", default="sdc-download")
     parser.add_argument("--oidc-agent", metavar="ACCOUNT")
@@ -81,27 +83,13 @@ def main(argv=None):
                     "REQUESTS_CA_BUNDLE: the file must exist, be readable, and "
                     "contain valid PEM CA certificates."
                 ) from None
-        if args.gateway:
-            if (
-                args.gateway.rstrip("/") != origin(args.gateway)
-                or origin(args.gateway) != gateway
-            ):
-                raise DownloadError(
-                    "Manifest gateway does not match --gateway / SDC_GATEWAY."
-                )
-        elif (
-            args.non_interactive
-            or not sys.stdin.isatty()
-            or os.environ.get("SDC_TOKEN")
-        ):
+        if args.gateway.rstrip("/") != origin(args.gateway):
+            raise DownloadError("The gateway must be an HTTPS origin without a path.")
+        if origin(args.gateway) != gateway:
             raise DownloadError(
-                "Set --gateway or SDC_GATEWAY to the portal origin you trust."
+                f"The manifest is for {gateway}, but the configured gateway is "
+                f"{origin(args.gateway)}. Set --gateway or SDC_GATEWAY to change it."
             )
-        elif (
-            input(f"Trust {gateway} for login and downloads? [y/N] ").strip().lower()
-            != "y"
-        ):
-            raise DownloadError("Gateway not approved.")
         if os.name != "posix":
             raise DownloadError(
                 "This release requires Linux or macOS (Windows: use WSL)."

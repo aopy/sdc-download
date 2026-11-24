@@ -62,9 +62,10 @@ A pipeline can supply a gateway token in ``SDC_TOKEN`` or use an existing
     sdc-download manifest.ndjson --gateway https://portal.example --oidc-agent my-account
 
 Supply ``SDC_TOKEN`` through the pipeline's secret handling, never as a command
-argument. An explicit ``--gateway`` (or ``SDC_GATEWAY``) is required for
-unattended runs and external tokens so an untrusted manifest cannot send a token
-to another host. The token's identity must own the frozen download; a different
+argument. The tool sends a token only to the configured gateway: ``--gateway``,
+then ``SDC_GATEWAY``, then the default built into the package, for example
+``--gateway https://staging.example`` for a staging portal. A manifest with URLs
+on another host stops the tool before the login, whatever the token source. The token's identity must own the frozen download; a different
 service account cannot download somebody else's manifest.
 
 TLS verification is always enabled. For a development/private CA, use
