@@ -51,6 +51,10 @@ one warning. The next run may require a new IAM login because the cached refresh
 credential may already have been used. Correct the storage problem before relying
 on unattended runs.
 
+The device login requests ``openid offline_access`` and the gateway audience. Add
+``--wlcg-groups`` to also request ``wlcg.groups``, which the IAM client must allow.
+Changing this option asks for a new login.
+
 A pipeline can supply a gateway token in ``SDC_TOKEN`` or use an existing
 ``oidc-agent`` account::
 

@@ -26,7 +26,8 @@ configuration can forward ``https://localhost:8443`` to the auth service::
 
 Export a fresh manifest from the basket. Use the actual public IAM client ID,
 not the display name; enable the device-code and refresh-token grants and allow
-``openid offline_access wlcg.groups`` for that client.
+``openid offline_access`` for that client, and ``wlcg.groups`` as well if users
+run with ``--wlcg-groups``.
 
 If the default credential directory is not writable, select a private directory
 owned by you. For example on macOS::

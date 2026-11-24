@@ -129,7 +129,7 @@ def test_discovery_origin_and_issuer(credentials, monkeypatch):
 @pytest.mark.parametrize(
     ("error", "message"),
     [
-        ("invalid_scope", "must allow openid, offline_access and wlcg.groups"),
+        ("invalid_scope", "must allow openid, offline_access;"),
         ("invalid_client", "Check --client-id"),
         ("unauthorized_client", "device-code grant"),
         ("unknown_error", "rejected the device authorization"),
@@ -248,3 +248,93 @@ def test_invalid_cached_refresh_can_login_when_cache_unwritable(
     monkeypatch.setattr(credentials, "_login", lambda: "new-login")
     assert credentials.token() == "new-login"
     assert credentials.state == {}
+
+
+@pytest.mark.parametrize(
+    ("groups", "scope"),
+    [
+        (False, "openid offline_access"),
+        (True, "openid offline_access wlcg.groups"),
+    ],
+)
+def test_login_scope_and_audience(tmp_path, monkeypatch, groups, scope):
+    monkeypatch.delenv("SDC_TOKEN", raising=False)
+    client = Credentials(
+        "https://portal.example", groups=groups, cache_dir=tmp_path / "credentials"
+    )
+    client.metadata = {
+        "issuer": "https://iam.example/",
+        "token_endpoint": "https://iam.example/token",
+        "device_authorization_endpoint": "https://iam.example/device",
+    }
+    answers = iter(
+        [
+            {
+                "verification_uri": "https://iam.example/verify",
+                "user_code": "ABCD",
+                "device_code": "secret-device",
+                "interval": 1,
+                "expires_in": 60,
+            },
+            {"access_token": "access", "token_type": "Bearer", "expires_in": 300},
+        ]
+    )
+    sent = []
+
+    def request(method, url, **kwargs):
+        sent.append(kwargs["data"])
+        return next(answers)
+
+    monkeypatch.setattr(client, "_request", request)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(time, "sleep", lambda delay: None)
+    assert client.token() == "access"
+    assert sent[0]["scope"] == scope
+    assert sent[0]["audience"] == "https://portal.example"
+    assert private_read(client.path)["scope"] == scope
+    client.close()
+
+
+def test_cached_refresh_token_with_other_scope_is_ignored(tmp_path, monkeypatch):
+    monkeypatch.delenv("SDC_TOKEN", raising=False)
+    client = Credentials(
+        "https://portal.example", groups=False, cache_dir=tmp_path / "credentials"
+    )
+    base = {
+        "gateway": "https://portal.example",
+        "client_id": "sdc-download",
+        "issuer": "https://iam.example",
+        "refresh_token": "cached-refresh",
+    }
+    private_write(client.path, {**base, "scope": "openid offline_access wlcg.groups"})
+    answers = [
+        {
+            "resource": "https://portal.example",
+            "authorization_servers": ["https://iam.example"],
+        },
+        {
+            "issuer": "https://iam.example",
+            "device_authorization_endpoint": "https://iam.example/device",
+            "token_endpoint": "https://iam.example/token",
+        },
+    ]
+    monkeypatch.setattr(client, "_request", lambda *a, **k: answers.pop(0))
+    client._discover()
+    assert client.state == {}
+    private_write(client.path, {**base, "scope": "openid offline_access"})
+    answers.extend(
+        [
+            {
+                "resource": "https://portal.example",
+                "authorization_servers": ["https://iam.example"],
+            },
+            {
+                "issuer": "https://iam.example",
+                "device_authorization_endpoint": "https://iam.example/device",
+                "token_endpoint": "https://iam.example/token",
+            },
+        ]
+    )
+    client._discover()
+    assert client.state["refresh_token"] == "cached-refresh"
+    client.close()

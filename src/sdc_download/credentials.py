@@ -81,11 +81,13 @@ class Credentials:
         ca=True,
         non_interactive=False,
         agent=None,
+        groups=False,
         cache_dir=None,
     ):
         """Bind all credentials and discovery to an explicitly trusted gateway."""
         self.gateway = gateway
         self.client_id = client_id
+        self.scope = "openid offline_access" + (" wlcg.groups" if groups else "")
         self.ca = ca
         self.non_interactive = non_interactive
         self.agent = agent
@@ -160,6 +162,8 @@ class Credentials:
             cached.get("issuer") == issuer
             and cached.get("gateway") == self.gateway
             and cached.get("client_id") == self.client_id
+            # A refresh token keeps the scope of the login that created it.
+            and cached.get("scope") == self.scope
         ):
             self.state = cached
 
@@ -183,6 +187,7 @@ class Credentials:
         self.state = {
             "gateway": self.gateway,
             "client_id": self.client_id,
+            "scope": self.scope,
             "issuer": self.metadata["issuer"],
             "access_token": result["access_token"],
             "expires_at": time.time() + lifetime,
@@ -222,7 +227,7 @@ class Credentials:
             self.metadata["device_authorization_endpoint"],
             data={
                 "client_id": self.client_id,
-                "scope": "openid offline_access wlcg.groups",
+                "scope": self.scope,
                 "audience": self.gateway,
             },
         )
@@ -232,7 +237,7 @@ class Credentials:
             if data["error"] == "invalid_scope":
                 raise DownloadError(
                     "IAM rejected the requested scopes. The public download client "
-                    "must allow openid, offline_access and wlcg.groups; ask the IAM "
+                    f"must allow {self.scope.replace(' ', ', ')}; ask the IAM "
                     "administrator to enable them."
                 )
             if data["error"] in ("invalid_client", "unauthorized_client"):

@@ -56,6 +56,11 @@ def main(argv=None):
     )
     parser.add_argument("--client-id", default="sdc-download")
     parser.add_argument("--oidc-agent", metavar="ACCOUNT")
+    parser.add_argument(
+        "--wlcg-groups",
+        action="store_true",
+        help="also request the wlcg.groups scope at login",
+    )
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument(
         "--ca-file",
@@ -108,6 +113,7 @@ def main(argv=None):
             ca=args.ca_file or True,
             non_interactive=args.non_interactive,
             agent=args.oidc_agent,
+            groups=args.wlcg_groups,
         )
         downloader = Downloader(
             credentials,
