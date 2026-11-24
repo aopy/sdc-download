@@ -13,7 +13,7 @@ from ..transfer import Downloader, atomic_json
 from ..version import __version__
 
 MAX_JOBS = 8
-# Placeholder: set to the production gateway origin before the first release. 
+# Placeholder: set to the production gateway origin before the first release.
 DEFAULT_GATEWAY = "https://portal.example"
 
 
