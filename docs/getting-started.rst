@@ -1,37 +1,30 @@
 Getting started
 ===============
 
-Install the CLI
----------------
-
-Install `uv <https://docs.astral.sh/uv/getting-started/installation/>`_
-0.13.5 or newer, then install the CLI from PyPI:
-
-.. code-block:: shell
+This release supports Python 3.12+ on Linux and macOS (Windows users can use WSL).
+Install the published package in an isolated environment::
 
     uv tool install --python 3.12 ctao-sdc-download
 
-This installs ``sdc-download`` in its own environment, so you do not need to
-create a Python project or activate a virtual environment. uv uses Python 3.12,
-downloading it if needed; the package supports Python 3.12 and newer.
+For an unpublished checkout, see :doc:`development`.
 
-If your shell cannot find ``sdc-download``, run the following command and restart
-your terminal:
+Download a basket
+-----------------
 
-.. code-block:: shell
+1. In the portal, choose a basket and click **Create download**.
+2. Review the included and unavailable files, then click **Save manifest**.
+3. Run the package with the saved manifest::
 
-    uv tool update-shell
+       sdc-download ctao-download-DOWNLOAD_ID.ndjson --output-dir ./ctao-data
 
-Run the CLI
------------
+Confirm the portal hostname. On first login, open the displayed IAM link in your
+browser and enter the short code. If your deployment uses a different registered
+client ID, add ``--client-id YOUR_REGISTERED_CLIENT_ID`` as supplied by its operator.
 
-Display the available options and check the installed version:
+Five files download concurrently by default; use ``--jobs 1`` for sequential
+transfers. At most 8 are allowed. Rerun the command after an interruption to resume safely where possible.
+Each run writes a JSON report to the output directory.
 
-.. code-block:: shell
-
-    sdc-download --help
-    sdc-download --version
-
-Running ``sdc-download`` without arguments also displays help. The current CLI
-provides help and version output; manifest loading, authentication, and file
-downloads are not available yet.
+The manifest contains no credentials. Login credentials are handled separately
+and must remain private. See :doc:`user-guide` for manifest examples, integrity
+checks, credential storage and unattended use.

@@ -37,6 +37,7 @@ exclude = ["sdc_download._dev_version"]
 test = [
   "pytest",
   "pytest-cov",
+  "cryptography",
 ]
 doc = [
   "sphinx",
