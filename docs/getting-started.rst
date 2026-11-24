@@ -22,7 +22,7 @@ browser and enter the short code. If your deployment uses a different registered
 client ID, add ``--client-id YOUR_REGISTERED_CLIENT_ID`` as supplied by its operator.
 
 Five files download concurrently by default; use ``--jobs 1`` for sequential
-transfers. Rerun the command after an interruption to resume safely where possible.
+transfers. At most 8 are allowed. Rerun the command after an interruption to resume safely where possible.
 Each run writes a JSON report to the output directory.
 
 The manifest contains no credentials. Login credentials are handled separately

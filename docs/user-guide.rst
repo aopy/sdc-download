@@ -5,7 +5,8 @@ Transfers and retries
 ---------------------
 
 Five files download at once by default. Use ``--jobs 1`` for sequential downloads
-or ``--jobs N`` for a different concurrency. ``--attempts`` defaults to 3. Server
+or ``--jobs N`` for a different concurrency, from 1 to 8. A higher value stops
+the tool with an error before it contacts any host. ``--attempts`` defaults to 3. Server
 rate limits still apply; the client respects ``Retry-After`` responses.
 
 Rerun the same command after an interruption. Completed files are verified and

@@ -60,3 +60,32 @@ def test_invalid_ca_bundle_before_login(
     captured = capsys.readouterr()
     assert "Cannot load the CA certificate bundle" in captured.err
     assert "Trust " not in captured.out
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [("0", "between 1 and 8"), ("9", "between 1 and 8"), ("abc", "invalid jobs value")],
+)
+def test_jobs_outside_bound_is_refused(value, message):
+    result = subprocess.run(
+        ["sdc-download", "manifest.ndjson", "--jobs", value],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 2
+    assert "--jobs" in result.stderr
+    assert message in result.stderr
+
+
+def test_jobs_upper_bound_is_accepted():
+    result = subprocess.run(
+        ["sdc-download", "manifest.ndjson", "--jobs", "8"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1
+    assert "Could not read or write" in result.stderr

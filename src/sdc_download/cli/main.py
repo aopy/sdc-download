@@ -3,7 +3,7 @@
 import os
 import ssl
 import sys
-from argparse import ArgumentParser
+from argparse import ArgumentParser, ArgumentTypeError
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,12 +12,22 @@ from ..manifest import DownloadError, load_manifest, origin
 from ..transfer import Downloader, atomic_json
 from ..version import __version__
 
+MAX_JOBS = 8
+
 
 def positive(value):
     """Parse a positive command-line integer."""
     number = int(value)
     if number < 1:
         raise ValueError("must be positive")
+    return number
+
+
+def jobs(value):
+    """Parse the number of parallel transfers within the supported range."""
+    number = int(value)
+    if not 1 <= number <= MAX_JOBS:
+        raise ArgumentTypeError(f"must be between 1 and {MAX_JOBS}")
     return number
 
 
@@ -33,7 +43,10 @@ def main(argv=None):
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("./ctao-data"))
     parser.add_argument(
-        "--jobs", type=positive, default=5, help="concurrent files (default: 5)"
+        "--jobs",
+        type=jobs,
+        default=5,
+        help=f"concurrent files, 1 to {MAX_JOBS} (default: 5)",
     )
     parser.add_argument("--attempts", type=positive, default=3)
     parser.add_argument(
