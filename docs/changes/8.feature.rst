@@ -1,1 +1,5 @@
-Add the ``sdc-download`` command to download CTAO data from credential-free portal manifests, with IAM device login, token refresh, parallel resumable transfers (``--jobs`` up to 8), integrity checks and credential-free reports. The login requests ``openid offline_access`` by default; ``--wlcg-groups`` adds ``wlcg.groups``.
+Add the ``sdc-download`` command to download CTAO data from credential-free portal manifests,
+with IAM device login, token refresh, parallel resumable transfers (``--jobs`` up to 8),
+integrity checks and credential-free reports. The tool contacts only the configured gateway
+(``--gateway``, ``SDC_GATEWAY`` or the package default) and refuses a manifest for another host
+before the login. The login requests ``openid offline_access`` by default; ``--wlcg-groups`` adds ``wlcg.groups``.
