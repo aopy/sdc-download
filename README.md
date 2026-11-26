@@ -53,3 +53,5 @@ See [Getting started](docs/getting-started.rst) for installation, the
 [Development](docs/development.rst) for local HTTPS setup.
 This implementation requires a portal deployed with the matching manifest download API
 and IAM client configuration; installing the CLI alone does not enable it.
+
+Configure `SDC_GATEWAY` (or `--gateway`) before downloading; its production hostname is not yet agreed. The default IAM issuer is `https://indigo-iam.ctao-computing-aiv.zeuthen.desy.de`; override it with `SDC_ISSUER` or `--issuer` for another deployment. Use `sdc-download get DOWNLOAD_ID` when the gateway exposes the authenticated manifest endpoint; saved manifests remain supported.

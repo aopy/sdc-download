@@ -30,8 +30,8 @@ def test_missing_manifest_file():
         ["sdc-download", "manifest.ndjson"], check=False, capture_output=True, text=True
     )
 
-    assert result.returncode == 1
-    assert "Could not read or write" in result.stderr
+    assert result.returncode == 2
+    assert "Could not read a valid local manifest" in result.stderr
 
 
 @pytest.mark.parametrize("bundle_kind", ["missing", "invalid", "directory"])
@@ -56,7 +56,7 @@ def test_invalid_ca_bundle_before_login(
         monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(bundle))
     else:
         arguments.extend(["--ca-file", str(bundle)])
-    assert main(arguments) == 1
+    assert main(arguments) == 2
     captured = capsys.readouterr()
     assert "Cannot load the CA certificate bundle" in captured.err
     assert "Trust " not in captured.out
@@ -87,8 +87,8 @@ def test_jobs_upper_bound_is_accepted():
         text=True,
     )
 
-    assert result.returncode == 1
-    assert "Could not read or write" in result.stderr
+    assert result.returncode == 2
+    assert "Could not read a valid local manifest" in result.stderr
 
 
 @pytest.fixture
@@ -114,7 +114,7 @@ def gateway_run(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "Credentials", FakeCredentials)
     monkeypatch.setattr(cli, "Downloader", FakeDownloader)
-    monkeypatch.delenv("SDC_GATEWAY", raising=False)
+    monkeypatch.setenv("SDC_GATEWAY", "https://portal.example")
     monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
 
     def run(host, *options):
@@ -126,18 +126,18 @@ def gateway_run(tmp_path, monkeypatch):
     return run
 
 
-def test_default_gateway_needs_no_prompt(gateway_run, monkeypatch):
-    from sdc_download.cli.main import DEFAULT_GATEWAY
+def test_configured_gateway_needs_no_prompt(gateway_run, monkeypatch):
+    configured_gateway = "https://portal.example"
 
     monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("prompted"))
-    code, seen = gateway_run(DEFAULT_GATEWAY.removeprefix("https://"))
+    code, seen = gateway_run(configured_gateway.removeprefix("https://"))
     assert code == 0
-    assert seen == [DEFAULT_GATEWAY]
+    assert seen == [configured_gateway]
 
 
 def test_manifest_for_other_host_stops_before_login(gateway_run, capsys):
     code, seen = gateway_run("evil.example")
-    assert code == 1
+    assert code == 2
     assert seen == []
     assert "https://evil.example" in capsys.readouterr().err
 
@@ -159,5 +159,5 @@ def test_configured_gateway_replaces_default(gateway_run, monkeypatch, use_env):
 )
 def test_invalid_gateway_setting_is_refused(gateway_run, gateway):
     code, seen = gateway_run("staging.example", "--gateway", gateway)
-    assert code == 1
+    assert code == 2
     assert seen == []

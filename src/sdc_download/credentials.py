@@ -13,7 +13,10 @@ from pathlib import Path
 
 import requests
 
-from .manifest import DownloadError, origin
+from .manifest import AuthenticationError, ConfigurationError, DownloadError, origin
+from .token_store import TokenStore
+
+DEFAULT_ISSUER = "https://indigo-iam.ctao-computing-aiv.zeuthen.desy.de"
 
 
 def private_write(path, data):
@@ -83,9 +86,11 @@ class Credentials:
         agent=None,
         groups=False,
         cache_dir=None,
+        issuer=None,
     ):
         """Bind all credentials and discovery to an explicitly trusted gateway."""
         self.gateway = gateway
+        self.issuer = issuer or os.environ.get("SDC_ISSUER") or DEFAULT_ISSUER
         self.client_id = client_id
         self.scope = "openid offline_access" + (" wlcg.groups" if groups else "")
         self.ca = ca
@@ -104,6 +109,7 @@ class Credentials:
         self.path = root / (
             hashlib.sha256((gateway + client_id).encode()).hexdigest() + ".json"
         )
+        self.store = TokenStore(self.path)
         self.state = {}
         self.metadata = None
         self._cache_warning_shown = False
@@ -133,6 +139,11 @@ class Credentials:
             ) from None
 
     def _discover(self):
+        if not self.issuer:
+            raise ConfigurationError(
+                "Configure the trusted IAM issuer with --issuer or SDC_ISSUER."
+            )
+        origin(self.issuer)
         resource = self._request(
             "GET", self.gateway + "/.well-known/oauth-protected-resource"
         )
@@ -145,6 +156,10 @@ class Credentials:
         ):
             raise DownloadError("Invalid gateway authentication metadata.")
         issuer = resource["authorization_servers"][0]
+        if not self.issuer or issuer.rstrip("/") != self.issuer.rstrip("/"):
+            raise ConfigurationError(
+                "Gateway issuer does not match the configured --issuer / SDC_ISSUER."
+            )
         issuer_origin = origin(issuer)
         metadata = self._request(
             "GET", issuer.rstrip("/") + "/.well-known/openid-configuration"
@@ -157,7 +172,7 @@ class Credentials:
                     "Identity endpoints must use the configured issuer origin."
                 )
         self.metadata = metadata
-        cached = private_read(self.path)
+        cached = self.store.read()
         if (
             cached.get("issuer") == issuer
             and cached.get("gateway") == self.gateway
@@ -199,8 +214,7 @@ class Credentials:
     def _save_cache(self):
         # A rotated refresh token must remain usable in memory even if disk is full.
         try:
-            private_write(
-                self.path,
+            self.store.write(
                 {
                     key: value
                     for key, value in self.state.items()
@@ -288,7 +302,16 @@ class Credentials:
         raise DownloadError("Device login expired. Run the command again.")
 
     def token(self, rejected=None):
-        """Return a valid token, refreshing once after a rejected gateway token."""
+        """Return a token, preserving configuration and authentication exit categories."""
+        try:
+            return self._token(rejected)
+        except ConfigurationError:
+            raise
+        except DownloadError as exc:
+            raise AuthenticationError(str(exc)) from None
+
+    def _token(self, rejected=None):
+        """Serialize refresh and device login across workers."""
         external = os.environ.get("SDC_TOKEN")
         if external:
             if rejected is not None:

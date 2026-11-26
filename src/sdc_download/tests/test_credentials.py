@@ -338,3 +338,21 @@ def test_cached_refresh_token_with_other_scope_is_ignored(tmp_path, monkeypatch)
     client._discover()
     assert client.state["refresh_token"] == "cached-refresh"
     client.close()
+
+
+def test_issuer_default_and_override_precedence(tmp_path, monkeypatch):
+    from sdc_download.credentials import DEFAULT_ISSUER
+
+    monkeypatch.delenv("SDC_ISSUER", raising=False)
+    client = Credentials("https://portal.example", cache_dir=tmp_path)
+    assert client.issuer == DEFAULT_ISSUER
+    client.close()
+    monkeypatch.setenv("SDC_ISSUER", "https://environment.example")
+    client = Credentials("https://portal.example", cache_dir=tmp_path)
+    assert client.issuer == "https://environment.example"
+    client.close()
+    client = Credentials(
+        "https://portal.example", issuer="https://explicit.example", cache_dir=tmp_path
+    )
+    assert client.issuer == "https://explicit.example"
+    client.close()

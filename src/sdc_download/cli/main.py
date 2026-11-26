@@ -7,14 +7,15 @@ from argparse import ArgumentParser, ArgumentTypeError
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..credentials import Credentials
-from ..manifest import DownloadError, load_manifest, origin
+from ..credentials import DEFAULT_ISSUER, Credentials
+from ..gateway import download_id, fetch_manifest
+from ..manifest import ConfigurationError, DownloadError, load_manifest, origin
 from ..transfer import Downloader, atomic_json
 from ..version import __version__
 
 MAX_JOBS = 8
 # Placeholder: set to the production gateway origin before the first release.
-DEFAULT_GATEWAY = "https://portal.example"
+DEFAULT_GATEWAY = None
 
 
 def positive(value):
@@ -37,12 +38,22 @@ def main(argv=None):
     """Authenticate to a trusted gateway and download a token-free manifest."""
     parser = ArgumentParser(
         prog="sdc-download",
-        description="Download CTAO SDC data from a credential-free manifest.",
+        description="Download CTAO SDC data: sdc-download MANIFEST or sdc-download get DOWNLOAD_ID.",
+        epilog="Exit codes: 0 complete; 1 incomplete, rerun to resume; 2 usage/configuration; "
+        "3 login/token refused; 4 unknown/expired download; 130 interrupted, rerun to resume.",
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"
     )
-    parser.add_argument("manifest", type=Path)
+    parser.add_argument(
+        "manifest", help="saved manifest, or get followed by a download ID"
+    )
+    parser.add_argument("download_id", nargs="?")
+    parser.add_argument(
+        "--issuer",
+        default=os.environ.get("SDC_ISSUER") or DEFAULT_ISSUER,
+        help="trusted IAM issuer; also SDC_ISSUER (default: %(default)s)",
+    )
     parser.add_argument("--output-dir", type=Path, default=Path("./ctao-data"))
     parser.add_argument(
         "--jobs",
@@ -72,24 +83,59 @@ def main(argv=None):
     args = parser.parse_args(argv)
     credentials = None
     try:
-        entries, gateway = load_manifest(args.manifest)
+        identifier = None
+        if args.manifest == "get":
+            if not args.download_id:
+                raise ConfigurationError("get requires a download ID.")
+            identifier = download_id(args.download_id)
+        elif args.download_id:
+            raise ConfigurationError("Unexpected argument after the manifest filename.")
+        entries = None
+        if identifier is None:
+            try:
+                entries, gateway = load_manifest(args.manifest)
+            except (DownloadError, OSError, ValueError) as exc:
+                raise ConfigurationError(
+                    "Could not read a valid local manifest; check its path and content."
+                ) from exc
         if args.ca_file:
             # Fail before login with an actionable error, not a download-file error.
             try:
                 ssl.create_default_context(cafile=args.ca_file)
             except (OSError, ValueError):
-                raise DownloadError(
+                raise ConfigurationError(
                     "Cannot load the CA certificate bundle. Check --ca-file or "
                     "REQUESTS_CA_BUNDLE: the file must exist, be readable, and "
                     "contain valid PEM CA certificates."
                 ) from None
-        if args.gateway.rstrip("/") != origin(args.gateway):
-            raise DownloadError("The gateway must be an HTTPS origin without a path.")
+        if not args.gateway:
+            raise ConfigurationError(
+                "Configure --gateway or SDC_GATEWAY; the production address is not yet pinned."
+            )
+        try:
+            configured_gateway = origin(args.gateway)
+            if args.issuer:
+                origin(args.issuer)
+        except (DownloadError, ValueError):
+            raise ConfigurationError(
+                "Gateway and issuer must be valid HTTPS addresses."
+            ) from None
+        if args.gateway.rstrip("/") != configured_gateway:
+            raise ConfigurationError(
+                "The gateway must be an HTTPS origin without a path."
+            )
+        if identifier is not None:
+            gateway = origin(args.gateway)
         if origin(args.gateway) != gateway:
-            raise DownloadError(
+            raise ConfigurationError(
                 f"The manifest is for {gateway}, but the configured gateway is "
                 f"{origin(args.gateway)}. Set --gateway or SDC_GATEWAY to change it."
             )
+        if not args.issuer:
+            raise ConfigurationError(
+                "Configure the trusted IAM issuer with --issuer or SDC_ISSUER."
+            )
+        origin(args.issuer)
         if os.name != "posix":
             raise DownloadError(
                 "This release requires Linux or macOS (Windows: use WSL)."
@@ -102,6 +148,7 @@ def main(argv=None):
             non_interactive=args.non_interactive,
             agent=args.oidc_agent,
             groups=args.wlcg_groups,
+            issuer=args.issuer,
         )
         downloader = Downloader(
             credentials,
@@ -110,6 +157,14 @@ def main(argv=None):
             attempts=args.attempts,
             ca=args.ca_file or True,
         )
+        if identifier is not None:
+            entries = fetch_manifest(
+                credentials,
+                identifier,
+                downloader.backoff,
+                args.ca_file or True,
+                args.attempts,
+            )
         results = downloader.run(entries)
         report = args.output_dir / (
             "download-report-"
@@ -121,14 +176,18 @@ def main(argv=None):
             {
                 "tool": "ctao-sdc-download",
                 "version": __version__,
-                "manifest": args.manifest.name,
+                "manifest": Path(args.manifest).name if identifier is None else None,
+                "download_id": identifier,
                 "started_at": started,
                 "finished_at": datetime.now(UTC).isoformat(),
                 "results": results,
             },
         )
         print(f"Report: {report.resolve()}")
-        return 1 if any(item["status"] == "failed" for item in results) else 0
+        codes = {
+            item.get("exit_code", 1) for item in results if item["status"] == "failed"
+        }
+        return next((code for code in (4, 3, 2, 1) if code in codes), 0)
     except (DownloadError, OSError, ValueError) as exc:
         print(
             str(exc)
@@ -136,7 +195,7 @@ def main(argv=None):
             else "Could not read or write local download files.",
             file=sys.stderr,
         )
-        return 1
+        return exc.exit_code if isinstance(exc, DownloadError) else 1
     except KeyboardInterrupt:
         print("Interrupted. Rerun the same command to resume.", file=sys.stderr)
         return 130

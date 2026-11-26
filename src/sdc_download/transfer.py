@@ -3,11 +3,14 @@
 import fcntl
 import hashlib
 import json
+import math
 import os
+import random
 import re
 import stat
 import tempfile
 import threading
+import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
@@ -17,7 +20,12 @@ from urllib.parse import urljoin
 
 import requests
 
-from .manifest import DownloadError, origin
+from .manifest import (
+    AuthenticationError,
+    DownloadError,
+    DownloadUnavailableError,
+    origin,
+)
 
 
 class RetryTransferError(Exception):
@@ -33,7 +41,8 @@ def retry_delay(value, fallback=1):
     if not value:
         return fallback
     try:
-        return max(0, float(value))
+        delay = float(value)
+        return max(0, delay) if math.isfinite(delay) else fallback
     except ValueError:
         try:
             return max(
@@ -41,6 +50,69 @@ def retry_delay(value, fallback=1):
             )
         except (ValueError, TypeError, OverflowError):
             return fallback
+
+
+class SharedPauseError(Exception):
+    """Retry after the run-wide back-off without spending a file attempt."""
+
+
+class Backoff:
+    """Coordinate rate-limit waits across workers, with a bounded total budget."""
+
+    def __init__(self, stop, budget=3600):
+        """Limit accumulated pauses to one hour by default."""
+        self.stop = stop
+        self.budget = budget
+        self.lock = threading.Lock()
+        self.until = 0.0
+        self.total = 0.0
+        self.level = 0
+        self.exhausted = False
+
+    def defer(self, value):
+        """Extend one shared deadline rather than add each worker's wait."""
+        with self.lock:
+            now = time.monotonic()
+            fallback = random.uniform(0.5, 1.0) * min(300, 2 ** min(self.level, 9))
+            delay = retry_delay(value, fallback)
+            deadline = now + delay
+            extra = max(0, deadline - max(now, self.until))
+            if self.total + extra > self.budget:
+                self.exhausted = True
+                raise DownloadError(
+                    "Shared back-off budget exhausted; rerun to resume."
+                )
+            if now >= self.until:
+                self.level += 1
+            self.total += extra
+            self.until = max(self.until, deadline)
+
+    def wait(self):
+        """Pause all workers, including active body transfers, until the deadline."""
+        while True:
+            with self.lock:
+                if self.exhausted:
+                    raise DownloadError(
+                        "Shared back-off budget exhausted; rerun to resume."
+                    )
+                delay = self.until - time.monotonic()
+            if self.stop.is_set() or (delay > 0 and self.stop.wait(delay)):
+                raise DownloadError("Download interrupted; rerun to resume.")
+            if delay <= 0:
+                return
+
+
+def storage_digest(headers):
+    """Read dCache's hexadecimal ADLER32 Digest, ignoring unsupported algorithms."""
+    value = headers.get("Digest", "")
+    for part in value.split(","):
+        name, separator, digest = part.strip().partition("=")
+        if separator and name.lower() == "adler32":
+            digest = digest.strip().strip('"')
+            if not re.fullmatch(r"[a-fA-F0-9]{1,8}", digest):
+                raise DownloadError("Storage returned an invalid ADLER32 Digest.")
+            return digest.lower().zfill(8)
+    return None
 
 
 def secure_open(path, flags):
@@ -107,7 +179,7 @@ def verify(path, entry, *, sha256=None):
         if algorithm == "sha256" and sha256 is not None
         else digest_file(path, algorithm)
     )
-    return digest.lower() == entry.checksum["value"].lower()
+    return digest.lower().zfill(8) == entry.checksum["value"].lower()
 
 
 def reset_partial(partial, state_path):
@@ -125,10 +197,10 @@ def _resume_headers(entry, partial, state, fingerprint):
     offset = partial.stat().st_size if partial.exists() else 0
     # A checksum can validate a resumed object; otherwise require a strong ETag.
     if state.get("fingerprint") != fingerprint or not (
-        entry.checksum or state.get("etag")
+        entry.checksum or state.get("digest") or state.get("etag")
     ):
         offset = 0
-    headers = {"Accept-Encoding": "identity"}
+    headers = {"Accept-Encoding": "identity", "Want-Digest": "adler32"}
     if offset:
         headers["Range"] = f"bytes={offset}-"
         if state.get("etag"):
@@ -136,14 +208,16 @@ def _resume_headers(entry, partial, state, fingerprint):
     return offset, headers
 
 
-def _digest_if_complete(response, entry, partial, offset):
+def _digest_if_complete(response, entry, partial, offset, expected_digest=None):
     """Return the digest when a 416 shows the partial file is already complete."""
     total = re.fullmatch(
         r"bytes \*/([0-9]+)", response.headers.get("Content-Range", "")
     )
-    if total and int(total[1]) == offset and entry.checksum:
+    if total and int(total[1]) == offset and (entry.checksum or expected_digest):
         checksum = digest_file(partial)
-        if verify(partial, entry, sha256=checksum):
+        if verify(partial, entry, sha256=checksum) and (
+            not expected_digest or digest_file(partial, "adler32") == expected_digest
+        ):
             return checksum
     return None
 
@@ -189,6 +263,7 @@ class Downloader:
         self.attempts = attempts
         self.ca = ca
         self.stop = threading.Event()
+        self.backoff = Backoff(self.stop)
 
     def _response(self, session, entry, headers):
         # Each attempt starts with the permanent gateway URL, never a saved door URL.
@@ -196,7 +271,9 @@ class Downloader:
         url = entry.url
         gateway = True
         refreshed = False
+        first_digest = None
         for _ in range(8):
+            self.backoff.wait()
             request_headers = dict(headers)
             if gateway:
                 request_headers["Authorization"] = "Bearer " + token
@@ -214,6 +291,29 @@ class Downloader:
                 token = self.credentials.token(rejected=token)
                 refreshed = True
                 continue
+            if response.status_code in (429, 503):
+                delay = response.headers.get("Retry-After")
+                response.close()
+                self.backoff.defer(delay)
+                raise SharedPauseError()
+            if gateway and response.status_code in (401, 403, 404, 410):
+                status = response.status_code
+                response.close()
+                if status in (404, 410):
+                    raise DownloadUnavailableError(
+                        "Download unknown or expired; create a new download."
+                    )
+                raise AuthenticationError("Gateway refused the download credential.")
+            if response.status_code in (200, 206, 301, 302, 303, 307, 308):
+                try:
+                    current_digest = storage_digest(response.headers)
+                except DownloadError:
+                    response.close()
+                    raise
+                if first_digest and current_digest and first_digest != current_digest:
+                    response.close()
+                    raise RetryTransferError()
+                first_digest = first_digest or current_digest
             if response.status_code in (301, 302, 303, 307, 308):
                 location = response.headers.get("Location")
                 response.close()
@@ -226,6 +326,8 @@ class Downloader:
                 # Crucial: strip Authorization on the FIRST redirect, even same-origin.
                 gateway = False
                 continue
+            if first_digest:
+                response.headers["Digest"] = "adler32=" + first_digest
             return response
         raise DownloadError("Too many download redirects.")
 
@@ -236,6 +338,7 @@ class Downloader:
             for chunk in response.iter_content(chunk_size=1024 * 1024):
                 if self.stop.is_set():
                     raise DownloadError("Download interrupted; rerun to resume.")
+                self.backoff.wait()
                 stream.write(chunk)
                 received += len(chunk)
             stream.flush()
@@ -247,17 +350,26 @@ class Downloader:
         offset, headers = _resume_headers(entry, partial, state, fingerprint)
         with self._response(session, entry, headers) as response:
             status = response.status_code
+            if status in (429, 503):
+                self.backoff.defer(response.headers.get("Retry-After"))
+                raise SharedPauseError()
             if status in RETRY_STATUSES:
                 raise RetryTransferError(
                     retry_delay(response.headers.get("Retry-After"))
                 )
             if status == 416 and offset:
-                checksum = _digest_if_complete(response, entry, partial, offset)
+                checksum = _digest_if_complete(
+                    response, entry, partial, offset, state.get("digest")
+                )
                 if checksum:
                     return checksum
                 # Unknown/inconsistent completion: restart through gateway next attempt.
                 reset_partial(partial, state_path)
                 raise RetryTransferError()
+            if status in (401, 403):
+                raise AuthenticationError(
+                    "Storage refused the download credential; rerun to obtain a fresh one."
+                )
             if status not in (200, 206):
                 raise DownloadError(
                     f"Download rejected (HTTP {status}); recreate the download or sign in again."
@@ -276,12 +388,24 @@ class Downloader:
                 reset_partial(partial, state_path)
                 raise RetryTransferError()
             offset, length = body
-            atomic_json(state_path, {"fingerprint": fingerprint, "etag": etag})
+            digest = storage_digest(response.headers)
+            previous = (
+                state.get("digest") if state.get("fingerprint") == fingerprint else None
+            )
+            if previous and digest and previous != digest:
+                reset_partial(partial, state_path)
+                raise RetryTransferError()
+            digest = previous or digest
+            atomic_json(
+                state_path, {"fingerprint": fingerprint, "etag": etag, "digest": digest}
+            )
             received = self._write_body(response, partial, offset)
             if length is not None and received != length:
                 raise RetryTransferError()
             checksum = digest_file(partial)
-            if not verify(partial, entry, sha256=checksum):
+            if not verify(partial, entry, sha256=checksum) or (
+                digest and digest_file(partial, "adler32") != digest
+            ):
                 # Discard corrupt content before trying again, never append to it.
                 reset_partial(partial, state_path)
                 raise RetryTransferError()
@@ -310,6 +434,7 @@ class Downloader:
                     return {
                         "filename": entry.filename,
                         "status": "existing_verified",
+                        "integrity": "manifest",
                         "bytes": destination.stat().st_size,
                     }
                 saved = read_json(receipt)
@@ -321,6 +446,7 @@ class Downloader:
                     return {
                         "filename": entry.filename,
                         "status": "existing_verified",
+                        "integrity": saved.get("integrity", "unchecked"),
                         "bytes": destination.stat().st_size,
                     }
                 raise DownloadError(
@@ -330,7 +456,9 @@ class Downloader:
                 session.trust_env = (
                     False  # Prevent .netrc from adding credentials to storage.
                 )
-                for attempt in range(self.attempts):
+                attempt = 0
+                while attempt < self.attempts:
+                    self.backoff.wait()
                     try:
                         checksum = self._attempt(
                             session, entry, partial, sidecar, fingerprint
@@ -338,16 +466,31 @@ class Downloader:
                         # link() publishes atomically and fails if a target already exists.
                         os.link(partial, destination, follow_symlinks=False)
                         partial.unlink()
+                        digest = read_json(sidecar).get("digest")
+                        integrity = (
+                            "manifest"
+                            if entry.checksum
+                            else ("dcache_digest" if digest else "unchecked")
+                        )
                         sidecar.unlink(missing_ok=True)
                         atomic_json(
-                            receipt, {"fingerprint": fingerprint, "sha256": checksum}
+                            receipt,
+                            {
+                                "fingerprint": fingerprint,
+                                "sha256": checksum,
+                                "integrity": integrity,
+                                "digest": digest,
+                            },
                         )
                         return {
                             "filename": entry.filename,
                             "status": "downloaded",
                             "bytes": destination.stat().st_size,
                             "catalogue_checksum_verified": bool(entry.checksum),
+                            "integrity": integrity,
                         }
+                    except SharedPauseError:
+                        continue
                     except (
                         requests.ConnectionError,
                         requests.Timeout,
@@ -362,7 +505,8 @@ class Downloader:
                             if isinstance(exc, RetryTransferError)
                             else min(2**attempt, 30)
                         )
-                        if attempt + 1 == self.attempts:
+                        attempt += 1
+                        if attempt == self.attempts:
                             raise DownloadError(
                                 "Transfer failed after retries; rerun to resume."
                             ) from None
@@ -376,7 +520,12 @@ class Downloader:
         try:
             return self._file(entry)
         except DownloadError as exc:
-            return {"filename": entry.filename, "status": "failed", "message": str(exc)}
+            return {
+                "filename": entry.filename,
+                "status": "failed",
+                "message": str(exc),
+                "exit_code": exc.exit_code,
+            }
         except (OSError, ValueError, requests.RequestException):
             # Exception strings can contain signed storage URLs: never print them.
             return {

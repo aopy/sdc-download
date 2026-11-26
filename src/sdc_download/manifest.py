@@ -11,6 +11,26 @@ from xml.etree import ElementTree as ET
 class DownloadError(Exception):
     """An actionable error safe to display without credentials or signed URLs."""
 
+    exit_code = 1
+
+
+class ConfigurationError(DownloadError):
+    """Invalid command configuration or manifest."""
+
+    exit_code = 2
+
+
+class AuthenticationError(DownloadError):
+    """Login failed or the gateway refused the credential."""
+
+    exit_code = 3
+
+
+class DownloadUnavailableError(DownloadError):
+    """The gateway download no longer exists or has expired."""
+
+    exit_code = 4
+
 
 def origin(url):
     """Return a normalized HTTPS origin, rejecting embedded credentials."""
@@ -119,7 +139,12 @@ def _check_checksum(check):
 
 def load_manifest(path):
     """Load and validate entries from NDJSON, Metalink 4 or a gateway URL list."""
-    content = Path(path).read_text(encoding="utf-8").strip()
+    return parse_manifest(Path(path).read_text(encoding="utf-8"))
+
+
+def parse_manifest(content):
+    """Validate manifest text from a local file or authenticated gateway response."""
+    content = content.strip()
     if not content:
         raise DownloadError("The manifest is empty.")
     try:
