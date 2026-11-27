@@ -40,7 +40,7 @@ Use ``SDC_ISSUER`` or ``--issuer`` to override it. For the local setup using the
 existing test IAM, keep both settings::
 
     export SDC_GATEWAY=https://localhost:8443
-    export SDC_ISSUER=https://majestix-vm15.zeuthen.desy.de/
+    export SDC_ISSUER=https://indigo-iam.ctao-computing-aiv.zeuthen.desy.de
 
 Continue using your existing combined CA bundle with ``--ca-file``. A new manifest
 or a package update does not require regenerating the bundle.
