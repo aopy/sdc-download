@@ -1,0 +1,1 @@
+Configure the trusted IAM issuer with ``--issuer``, ``SDC_ISSUER`` or the package default. The tool stops when the gateway metadata names another issuer.

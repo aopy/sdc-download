@@ -10,7 +10,8 @@ and install from the repository root::
     python -m pip install -e '.[test]'
     python -m pytest
 
-The editable installation picks up source changes without reinstalling.
+The editable installation picks up source changes without reinstalling, but rerun
+the installation command when dependencies change (this update adds ``keyring``).
 The tests include a local HTTPS fixture and do not require a real IAM login.
 
 Test against a local portal
@@ -23,6 +24,11 @@ configuration can forward ``https://localhost:8443`` to the auth service::
         tls internal
         reverse_proxy http://127.0.0.1:8001
     }
+
+Set the trusted local deployment before running the command::
+
+    export SDC_GATEWAY=https://localhost:8443
+    export SDC_ISSUER=https://indigo-iam.ctao-computing-aiv.zeuthen.desy.de
 
 Export a fresh manifest from the basket. Use the actual public IAM client ID,
 not the display name; enable the device-code and refresh-token grants and allow
@@ -67,6 +73,7 @@ Run the CLI::
       --ca-file "$HOME/Library/Application Support/sdc-download-tls/ca-bundle.pem" \
       --client-id YOUR_REGISTERED_CLIENT_ID
 
-The Python portal currently exports ``/api/v1/downloads/...`` URLs; the agreed
-``/v1/downloads/...`` gateway format is also supported. A production gateway
+Both legacy ``/api/v1/downloads/...`` and canonical ``/v1/downloads/...``
+manifest URLs are accepted. ``get DOWNLOAD_ID`` additionally requires the
+authenticated canonical manifest endpoint from portal issue #135. A production gateway
 using a publicly trusted certificate normally needs no custom CA bundle.

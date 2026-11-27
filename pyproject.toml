@@ -15,6 +15,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "certifi>=2026.10.19",
+    "keyring>=25.6,<26",
     "requests",
 ]
 

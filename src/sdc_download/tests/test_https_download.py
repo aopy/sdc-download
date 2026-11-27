@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +21,7 @@ from cryptography.x509.oid import NameOID
 from sdc_download.manifest import Entry
 from sdc_download.transfer import Downloader
 
-BODY = b"CTAO-FITS-fixture\x00" * 20000
+BODY = b"CTAO-FITS-fixture\x00" * 200000
 DOWNLOAD_PATH = "/api/v1/downloads/" + "a" * 32 + "/files/"
 CANONICAL_PATH = "/v1/downloads/download-ABC/files/"
 
@@ -57,14 +58,81 @@ def storage(tmp_path):
         )
     )
     seen, active = [], [0, 0]
-    reset = [False]
+    wants, grants, manifests = [], [], []
+    digest = f"{zlib.adler32(BODY):08x}"
+    reset = [0]
     guard = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
+        def send_json(self, value):
+            body = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            from urllib.parse import parse_qs
+
+            data = parse_qs(
+                self.rfile.read(int(self.headers["Content-Length"])).decode()
+            )
+            if self.path == "/devicecode":
+                self.send_json(
+                    {
+                        "verification_uri": base + "/device",
+                        "user_code": "TEST",
+                        "device_code": "device",
+                        "interval": 1,
+                        "expires_in": 60,
+                    }
+                )
+                return
+            grants.append(data)
+            self.send_json(
+                {
+                    "access_token": "GATEWAY-SECRET",
+                    "token_type": "Bearer",
+                    "expires_in": 300,
+                    "refresh_token": "rotated-" + str(len(grants)),
+                }
+            )
+
         def do_GET(self):
+            if self.path == "/.well-known/oauth-protected-resource":
+                self.send_json({"resource": base, "authorization_servers": [base]})
+                return
+            if self.path == "/.well-known/openid-configuration":
+                self.send_json(
+                    {
+                        "issuer": base,
+                        "token_endpoint": base + "/token",
+                        "device_authorization_endpoint": base + "/devicecode",
+                    }
+                )
+                return
+            if self.path == "/v1/downloads/download-ABC/manifest":
+                manifests.append(self.headers.get("Authorization"))
+                body = "\n".join(
+                    json.dumps(
+                        {
+                            "url": base + CANONICAL_PATH + str(number),
+                            "filename": name,
+                            "size": len(BODY),
+                            "checksum": None,
+                        }
+                    )
+                    for number, name in [(1, "dl3.fits"), (2, "dl3-2.fits")]
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            wants.append(self.headers.get("Want-Digest"))
             seen.append(
                 (
                     self.path,
@@ -83,6 +151,7 @@ def storage(tmp_path):
             if self.path.startswith("/door"):
                 self.send_response(302)
                 self.send_header("Location", "/pool")
+                self.send_header("Digest", "adler32=" + digest)
                 self.end_headers()
                 return
             with guard:
@@ -100,8 +169,8 @@ def storage(tmp_path):
                     )
                 self.end_headers()
                 if reset[0]:
-                    reset[0] = False
-                    self.wfile.write(BODY[:10000])
+                    reset[0] -= 1
+                    self.wfile.write(BODY[offset : offset + 1_500_000])
                     self.wfile.flush()
                     self.close_connection = True
                 else:
@@ -114,6 +183,7 @@ def storage(tmp_path):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, private)
     server.socket = context.wrap_socket(server.socket, server_side=True)
+    base = f"https://127.0.0.1:{server.server_port}"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield {
@@ -122,6 +192,9 @@ def storage(tmp_path):
         "seen": seen,
         "active": active,
         "reset": reset,
+        "wants": wants,
+        "grants": grants,
+        "manifests": manifests,
     }
     server.shutdown()
     server.server_close()
@@ -177,7 +250,7 @@ def test_resume_reenters_gateway_and_preserves_range(storage, tmp_path):
 
 
 def test_connection_loss_retries(storage, tmp_path):
-    storage["reset"][0] = True
+    storage["reset"][0] = 1
     result = Downloader(Token(), tmp_path / "out", attempts=3, ca=storage["cert"]).run(
         entries(storage)
     )
@@ -285,3 +358,64 @@ def test_unsafe_redirects_rejected(tmp_path, target):
     downloader = Downloader(Token(), tmp_path)
     with pytest.raises(DownloadError):
         downloader._response(Session(), Entry("https://portal.test/file", "file"), {})
+
+
+@pytest.fixture
+def get_arguments(storage, tmp_path, monkeypatch):
+    monkeypatch.delenv("SDC_TOKEN", raising=False)
+    monkeypatch.setenv("SDC_CONFIG_DIR", str(tmp_path / "credentials"))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    return [
+        "get",
+        "download-ABC",
+        "--gateway",
+        storage["base"],
+        "--issuer",
+        storage["base"],
+        "--ca-file",
+        storage["cert"],
+        "--output-dir",
+        str(tmp_path / "get-output"),
+    ]
+
+
+def test_get_resumes_after_interrupted_run(storage, tmp_path, get_arguments):
+    from sdc_download.cli.main import main
+
+    storage["reset"][0] = 1000
+    assert main(get_arguments) != 0
+    output = tmp_path / "get-output"
+    assert list(output.glob(".sdc-*.part"))
+    assert not (output / "dl3.fits").exists()
+    storage["reset"][0] = 0
+    storage["seen"].clear()
+    assert main(get_arguments) == 0
+    pool = [row for row in storage["seen"] if row[0].startswith("/pool")]
+    assert pool
+    assert all(range_ and range_ != "bytes=0-" for _, _, range_ in pool)
+    latest = max(output.glob("download-report-*.json"))
+    rows = json.loads(latest.read_text())["results"]
+    assert [row["status"] for row in rows] == ["downloaded", "downloaded"]
+    for name in ["dl3.fits", "dl3-2.fits"]:
+        assert (output / name).read_bytes() == BODY
+
+
+def test_get_twice_uses_refresh_and_dcache_digest(storage, tmp_path, get_arguments):
+    from sdc_download.cli.main import main
+
+    arguments = get_arguments
+    assert main(arguments) == 0
+    assert main(arguments) == 0
+    assert len(storage["manifests"]) == 2
+    assert storage["grants"][0]["grant_type"] == [
+        "urn:ietf:params:oauth:grant-type:device_code"
+    ]
+    assert storage["grants"][1]["grant_type"] == ["refresh_token"]
+    assert storage["grants"][1]["refresh_token"] == ["rotated-1"]
+    assert all(value == "adler32" for value in storage["wants"])
+    reports = sorted((tmp_path / "get-output").glob("download-report-*.json"))
+    assert len(reports) == 2
+    for report in reports:
+        for row in json.loads(report.read_text())["results"]:
+            assert row["integrity"] == "dcache_digest"
+    assert (tmp_path / "get-output/dl3.fits").read_bytes() == BODY

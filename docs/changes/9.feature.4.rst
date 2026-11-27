@@ -1,0 +1,1 @@
+Pause all transfers once on a ``429`` or ``503``, honouring ``Retry-After`` (at least one second). Without it, the pause grows with jitter up to 5 minutes. Pauses use no attempts, and a total of one hour stops the run.

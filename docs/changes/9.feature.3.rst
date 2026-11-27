@@ -1,0 +1,1 @@
+Send ``Want-Digest: adler32`` on every request, also after redirects. Check each file against the manifest checksum, otherwise against the dCache ``Digest``. A mismatch discards the file and downloads it again. The report shows ``integrity`` as ``manifest``, ``dcache_digest`` or ``unchecked``.

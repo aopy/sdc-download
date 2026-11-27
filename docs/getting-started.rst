@@ -17,9 +17,9 @@ Download a basket
 
        sdc-download ctao-download-DOWNLOAD_ID.ndjson --output-dir ./ctao-data
 
-Confirm the portal hostname. On first login, open the displayed IAM link in your
-browser and enter the short code. If your deployment uses a different registered
-client ID, add ``--client-id YOUR_REGISTERED_CLIENT_ID`` as supplied by its operator.
+The command needs the portal gateway address, which your portal operator provides;
+see :doc:`user-guide` for how to set it. On first login, open the displayed IAM link
+in your browser and enter the short code.
 
 Five files download concurrently by default; use ``--jobs 1`` for sequential
 transfers. At most 8 are allowed. Rerun the command after an interruption to resume safely where possible.
