@@ -219,7 +219,8 @@ def test_manifest_http_exit_categories(status, code, monkeypatch):
             return self
 
         def __exit__(self, *args):
-            pass
+            # In-memory response fixture owns no resources and suppresses no exceptions.
+            return False
 
     monkeypatch.setattr(requests.Session, "get", lambda *a, **kw: Response())
     credentials = SimpleNamespace(
@@ -283,3 +284,56 @@ def test_storage_404_is_not_retried(tmp_path, monkeypatch):
         == "failed"
     )
     assert calls == [1]
+
+
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("operation", ["manifest", "file"])
+def test_repeated_zero_retry_after_stops_at_shared_budget(
+    tmp_path, monkeypatch, status, operation
+):
+    import requests
+
+    from sdc_download.gateway import fetch_manifest
+
+    now = [100.0]
+    monkeypatch.setattr("sdc_download.transfer.time.monotonic", lambda: now[0])
+    credentials = SimpleNamespace(
+        gateway="https://portal.example", token=lambda **kw: "token"
+    )
+    downloader = Downloader(credentials, tmp_path, attempts=1)
+    downloader.backoff.budget = 3
+    waits = []
+    responses = []
+
+    def wait(delay):
+        waits.append(delay)
+        now[0] += delay
+        return False
+
+    monkeypatch.setattr(downloader.stop, "wait", wait)
+
+    def get(*args, **kwargs):
+        # A finite fixture makes a regression fail promptly instead of hanging.
+        assert len(responses) < 4
+        response = requests.Response()
+        response.status_code = status
+        response.headers["Retry-After"] = "0"
+        response._content = b""
+        response._content_consumed = True
+        responses.append(response)
+        return response
+
+    monkeypatch.setattr(requests.Session, "get", get)
+    if operation == "manifest":
+        with pytest.raises(DownloadError, match="Shared back-off budget exhausted"):
+            fetch_manifest(credentials, "id", downloader.backoff, attempts=1)
+    else:
+        result = downloader._safe_file(
+            Entry(credentials.gateway + "/v1/downloads/id/files/1", "file")
+        )
+        assert result["status"] == "failed"
+        assert "Shared back-off budget exhausted" in result["message"]
+        assert not (tmp_path / "file").exists()
+    assert len(responses) == 4
+    assert waits == [1, 1, 1]
+    assert downloader.backoff.exhausted

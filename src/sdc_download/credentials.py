@@ -321,22 +321,7 @@ class Credentials:
             return external
         with self.lock:
             if self.agent:
-                try:
-                    result = subprocess.run(
-                        ["oidc-token", self.agent, "--audience", self.gateway],
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                        check=True,
-                    )
-                    token = result.stdout.strip()
-                    if not token or any(c.isspace() for c in token):
-                        raise ValueError()
-                    return token
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    raise DownloadError(
-                        "Could not obtain a gateway token from oidc-agent."
-                    ) from None
+                return self._agent_token()
             if self.metadata is None:
                 self._discover()
             if (
@@ -366,3 +351,22 @@ class Credentials:
                 self.state = {}
                 self._save_cache()
             return self._login()
+
+    def _agent_token(self):
+        """Obtain a token from oidc-agent without exposing subprocess diagnostics."""
+        try:
+            result = subprocess.run(
+                ["oidc-token", self.agent, "--audience", self.gateway],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            )
+            token = result.stdout.strip()
+            if not token or any(c.isspace() for c in token):
+                raise ValueError()
+            return token
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise DownloadError(
+                "Could not obtain a gateway token from oidc-agent."
+            ) from None
