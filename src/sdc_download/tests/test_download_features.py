@@ -81,6 +81,20 @@ def test_shared_backoff_coalesces_workers_and_enforces_budget(monkeypatch):
         backoff.wait()
 
 
+def test_zero_retry_after_still_spends_budget(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr("sdc_download.transfer.time.monotonic", lambda: now[0])
+    backoff = Backoff(threading.Event(), budget=3)
+
+    def pause_repeatedly():
+        for _ in range(10):
+            backoff.defer("0")
+            now[0] = backoff.until
+
+    with pytest.raises(DownloadError, match="budget"):
+        pause_repeatedly()
+
+
 def test_backoff_exponential_jitter_cap(monkeypatch):
     now = [0.0]
     monkeypatch.setattr("sdc_download.transfer.time.monotonic", lambda: now[0])

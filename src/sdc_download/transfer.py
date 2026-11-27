@@ -52,6 +52,9 @@ def retry_delay(value, fallback=1):
             return fallback
 
 
+MIN_PAUSE = 1  # seconds
+
+
 class SharedPauseError(Exception):
     """Retry after the run-wide back-off without spending a file attempt."""
 
@@ -74,7 +77,8 @@ class Backoff:
         with self.lock:
             now = time.monotonic()
             fallback = random.uniform(0.5, 1.0) * min(300, 2 ** min(self.level, 9))
-            delay = retry_delay(value, fallback)
+            # A floor keeps "Retry-After: 0" from retrying at once without using budget.
+            delay = max(MIN_PAUSE, retry_delay(value, fallback))
             deadline = now + delay
             extra = max(0, deadline - max(now, self.until))
             if self.total + extra > self.budget:
