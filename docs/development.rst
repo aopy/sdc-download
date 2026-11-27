@@ -28,7 +28,7 @@ configuration can forward ``https://localhost:8443`` to the auth service::
 Set the trusted local deployment before running the command::
 
     export SDC_GATEWAY=https://localhost:8443
-    export SDC_ISSUER=https://majestix-vm15.zeuthen.desy.de/
+    export SDC_ISSUER=https://indigo-iam.ctao-computing-aiv.zeuthen.desy.de
 
 Export a fresh manifest from the basket. Use the actual public IAM client ID,
 not the display name; enable the device-code and refresh-token grants and allow
