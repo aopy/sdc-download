@@ -1,0 +1,1 @@
+Document the exit codes ``0``, ``1``, ``2``, ``3``, ``4`` and ``130`` in the help text and the user guide, so pipelines can tell an expired download from a failed transfer or a refused login.

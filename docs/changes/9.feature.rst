@@ -1,0 +1,1 @@
+Add ``sdc-download get <download ID>``, which reads the manifest from the configured gateway on every run, so a second run resumes an interrupted download. Saved manifests still work. The report records the download ID.

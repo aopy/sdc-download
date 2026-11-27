@@ -1,0 +1,1 @@
+Keep the refresh token in the OS keyring. Without a keyring, an owner-only file holds it. An existing file moves to the keyring after the first successful write.
